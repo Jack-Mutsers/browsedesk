@@ -1,0 +1,109 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:s="clr-namespace:BrowseDesk.App.Services">
+
+    <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+    <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Courier New</FontFamily>
+
+    <Style x:Key="Icon" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Compact button with an icon and optional text, used in toolbars. -->
+    <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="Margin" Value="0,0,4,0" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="MinWidth" Value="30" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="AccentToolButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
+        <Setter Property="Background" Value="{DynamicResource App.Accent}" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+    <!-- All tabs: the selected one is raised (lighter surface), has an accent bar and full-strength text;
+         the others use muted text. The Fluent default makes the selected tab hard to tell apart. -->
+    <Style TargetType="TabItem">
+        <Setter Property="Foreground" Value="{DynamicResource App.TextMuted}" />
+        <Setter Property="Padding" Value="12,6" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabItem">
+                    <Grid Margin="0,0,2,0" SnapsToDevicePixels="True">
+                        <Border x:Name="Bg" CornerRadius="6,6,0,0" Background="Transparent" BorderThickness="1,1,1,0" BorderBrush="Transparent" />
+                        <ContentPresenter ContentSource="Header" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" RecognizesAccessKey="True" />
+                        <Border x:Name="Accent" Height="3" VerticalAlignment="Bottom" CornerRadius="1.5" Margin="4,0" Background="{DynamicResource App.Accent}" Visibility="Hidden" />
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="{DynamicResource App.TabHover}" />
+                            <Setter Property="Foreground" Value="{DynamicResource App.Text}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Bg" Property="Background" Value="{DynamicResource App.TabSelected}" />
+                            <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource App.Border}" />
+                            <Setter TargetName="Accent" Property="Visibility" Value="Visible" />
+                            <Setter Property="Foreground" Value="{DynamicResource App.Text}" />
+                            <Setter Property="Panel.ZIndex" Value="1" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                            <Setter TargetName="Bg" Property="BorderBrush" Value="{DynamicResource App.Accent}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- All tab controls: the tab row, then a clearly visible line (the Fluent default is near-black on dark). -->
+    <Style TargetType="TabControl" BasedOn="{StaticResource {x:Type TabControl}}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Local">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" Margin="0,0,0,2" Background="Transparent" />
+                        <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource App.TabLine}" Background="{TemplateBinding Background}">
+                            <ContentPresenter ContentSource="SelectedContent" Margin="{TemplateBinding Padding}" KeyboardNavigation.TabNavigation="Local" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Tabs in one row that scrolls sideways (mouse wheel over the strip) instead of wrapping or squeezing. -->
+    <Style x:Key="ScrollingTabControl" TargetType="TabControl" BasedOn="{StaticResource {x:Type TabControl}}">
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TabControl">
+                    <Grid SnapsToDevicePixels="True" KeyboardNavigation.TabNavigation="Local">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <ScrollViewer x:Name="HeaderScroller" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled"
+                                      CanContentScroll="False" Focusable="False" s:ScrollWheel.WheelScrollsHorizontally="True">
+                            <StackPanel Orientation="Horizontal" IsItemsHost="True" KeyboardNavigation.TabIndex="1" Margin="0,0,0,2" />
+                        </ScrollViewer>
+                        <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource App.TabLine}" Background="{TemplateBinding Background}">
+                            <ContentPresenter ContentSource="SelectedContent" Margin="{TemplateBinding Padding}" KeyboardNavigation.TabNavigation="Local" />
+                        </Border>
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>

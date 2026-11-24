@@ -1,0 +1,96 @@
+<UserControl x:Class="BrowseDesk.App.Views.MiniStreamPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BrowseDesk.App.Views"
+             Background="{DynamicResource App.Sidebar}">
+    <UserControl.Resources>
+        <!-- One line, cut off with an ellipsis; the full text shows as a tooltip only when it is cut off. -->
+        <Style x:Key="FitText" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="TextWrapping" Value="NoWrap" />
+            <Setter Property="v:TrimmedTooltip.Enabled" Value="True" />
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top">
+            <DockPanel>
+                <TextBlock Text="MiniStream" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock x:Name="HelperState" DockPanel.Dock="Right" Text="Connecting…" Foreground="{DynamicResource App.TextMuted}"
+                           FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" />
+            </DockPanel>
+            <Button x:Name="StartHelper" Content="Start MiniDesk Audio" Margin="0,8,0,0" Visibility="Collapsed" Click="OnStartHelper"
+                    Background="{DynamicResource App.Accent}" Foreground="White" />
+
+            <DockPanel Margin="0,14,0,4">
+                <TextBlock Text="SPEAKERS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource App.TextMuted}" VerticalAlignment="Center" />
+                <Button x:Name="Scan" Content="Scan" DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="10,2" Click="OnScan" />
+            </DockPanel>
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Text="TAB" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource App.TextMuted}" Margin="0,12,0,4" />
+            <TextBlock x:Name="TabTitle" Style="{StaticResource FitText}" Text="This tab" />
+            <CheckBox x:Name="OnlyOnSpeakers" Content="Only on the speakers (silent on this PC)" Margin="0,8,0,0"
+                      Checked="OnOnlyOnSpeakersChanged" Unchecked="OnOnlyOnSpeakersChanged" />
+            <Grid Margin="0,10,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition Width="6" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="6" />
+                    <ColumnDefinition Width="1.4*" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="Connect" Content="Connect" Click="OnConnect" Background="{DynamicResource App.Accent}" Foreground="White"
+                        HorizontalAlignment="Stretch" ToolTip="Stream this tab to the ticked speakers" />
+                <Button x:Name="Pause" Grid.Column="2" Content="Pause" Click="OnPause" HorizontalAlignment="Stretch" />
+                <Button x:Name="DisconnectAll" Grid.Column="4" Content="Disconnect all" Click="OnDisconnectAll" HorizontalAlignment="Stretch" />
+            </Grid>
+            <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,10,0,0" MinHeight="18" />
+        </StackPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <TextBlock x:Name="NoSpeakers" Text="No speakers yet. Click Scan to search your network." TextWrapping="Wrap"
+                           Foreground="{DynamicResource App.TextMuted}" Visibility="Collapsed" />
+                <ItemsControl x:Name="Speakers">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type v:SpeakerItem}">
+                            <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource App.Border}" Padding="0,6">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Content="Disconnect" Padding="8,1" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                Click="OnDisconnectSpeaker" Visibility="{Binding PlaysOurStream, Converter={StaticResource BoolToVisibility}}" />
+                                        <CheckBox IsChecked="{Binding IsSelected}" VerticalAlignment="Top" Margin="0,2,6,0" MinWidth="0" Click="OnSpeakerTicked" />
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Style="{StaticResource FitText}" />
+                                            <TextBlock x:Name="StateText" Text="{Binding State}" FontSize="12" Foreground="{DynamicResource App.TextMuted}" Style="{StaticResource FitText}" />
+                                            <TextBlock Text="{Binding Artist}" FontSize="12" Foreground="{DynamicResource App.TextMuted}" Opacity="0.85" Style="{StaticResource FitText}"
+                                                       Visibility="{Binding HasArtist, Converter={StaticResource BoolToVisibility}}" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <DockPanel Margin="26,4,0,0" Visibility="{Binding IsReachable, Converter={StaticResource BoolToVisibility}}">
+                                        <Button DockPanel.Dock="Left" Click="OnToggleMute" Padding="4,2" Margin="0,0,6,0" ToolTip="Mute or unmute"
+                                                Background="Transparent" BorderThickness="0">
+                                            <TextBlock Text="{Binding MuteGlyph}" FontFamily="{StaticResource IconFont}" FontSize="14" />
+                                        </Button>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Volume, StringFormat={}{0:0}%}" Width="38" TextAlignment="Right"
+                                                   VerticalAlignment="Center" Foreground="{DynamicResource App.TextMuted}" />
+                                        <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" VerticalAlignment="Center" IsMoveToPointEnabled="True"
+                                                Thumb.DragStarted="OnVolumeDragStarted" Thumb.DragCompleted="OnVolumeDragCompleted"
+                                                PreviewMouseLeftButtonUp="OnVolumeClicked" AutomationProperties.Name="{Binding Name, StringFormat=Volume of {0}}" />
+                                    </DockPanel>
+                                </StackPanel>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding PlaysOurStream}" Value="True">
+                                    <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource App.Success}" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

@@ -1,0 +1,84 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="App.Background" Color="#F3F3F3" />
+    <SolidColorBrush x:Key="App.Surface" Color="#FBFBFB" />
+    <SolidColorBrush x:Key="App.SurfaceAlt" Color="#F0F0F0" />
+    <SolidColorBrush x:Key="App.Sidebar" Color="#F7F7F7" />
+    <SolidColorBrush x:Key="App.Border" Color="#E0E0E0" />
+    <SolidColorBrush x:Key="App.Text" Color="#1B1B1B" />
+    <SolidColorBrush x:Key="App.TextMuted" Color="#616161" />
+    <SolidColorBrush x:Key="App.Accent" Color="#0F6CBD" />
+    <SolidColorBrush x:Key="App.AccentSoft" Color="#E6F0FA" />
+    <SolidColorBrush x:Key="App.Danger" Color="#C42B1C" />
+    <SolidColorBrush x:Key="App.DangerSoft" Color="#FDE7E9" />
+    <SolidColorBrush x:Key="App.Warning" Color="#9D5D00" />
+    <SolidColorBrush x:Key="App.WarningSoft" Color="#FFF4CE" />
+    <SolidColorBrush x:Key="App.Success" Color="#0F7B0F" />
+    <SolidColorBrush x:Key="App.SuccessSoft" Color="#DFF6DD" />
+    <SolidColorBrush x:Key="App.GridLines" Color="#EAEAEA" />
+    <SolidColorBrush x:Key="App.TabSelected" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="App.TabHover" Color="#E9E9E9" />
+    <!-- The line under a row of tabs. -->
+    <SolidColorBrush x:Key="App.TabLine" Color="#C8C8C8" />
+    <!-- Striped list rows (Bootstrap 4 table-striped: 5% black). -->
+    <SolidColorBrush x:Key="App.RowStripe" Color="#0D000000" />
+
+
+    <SolidColorBrush x:Key="Editor.Background" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Editor.Foreground" Color="#1B1B1B" />
+    <SolidColorBrush x:Key="Editor.LineNumbers" Color="#8A8A8A" />
+    <SolidColorBrush x:Key="Editor.CurrentLine" Color="#F2F6FC" />
+    <SolidColorBrush x:Key="Editor.Selection" Color="#ADD6FF" />
+
+    <!-- Overrides the Fluent DataGrid selection so values stay readable. -->
+    <SolidColorBrush x:Key="DataGridRowSelectedBackgroundThemeBrush" Color="#CCE4F7" />
+    <SolidColorBrush x:Key="DataGridRowSelectedForegroundThemeBrush" Color="#1B1B1B" />
+
+    <!-- Diffs -->
+    <SolidColorBrush x:Key="Diff.AddedBackground" Color="#E6FFEC" />
+    <SolidColorBrush x:Key="Diff.AddedGutter" Color="#CCFFD8" />
+    <SolidColorBrush x:Key="Diff.RemovedBackground" Color="#FFEBE9" />
+    <SolidColorBrush x:Key="Diff.RemovedGutter" Color="#FFD7D5" />
+    <SolidColorBrush x:Key="Diff.HunkBackground" Color="#EEF3FB" />
+    <SolidColorBrush x:Key="Diff.HunkForeground" Color="#4B6A9B" />
+    <!-- Syntax colours in diffs (GitHub light). -->
+    <SolidColorBrush x:Key="Syntax.Comment" Color="#6E7781" />
+    <SolidColorBrush x:Key="Syntax.String" Color="#0A3069" />
+    <SolidColorBrush x:Key="Syntax.Number" Color="#0550AE" />
+    <SolidColorBrush x:Key="Syntax.Keyword" Color="#CF222E" />
+    <SolidColorBrush x:Key="Syntax.Type" Color="#953800" />
+    <SolidColorBrush x:Key="Syntax.Function" Color="#8250DF" />
+    <SolidColorBrush x:Key="Syntax.Tag" Color="#116329" />
+    <SolidColorBrush x:Key="Syntax.Attribute" Color="#0550AE" />
+    <SolidColorBrush x:Key="Syntax.Meta" Color="#953800" />
+
+    <!-- File status glyphs -->
+    <SolidColorBrush x:Key="Status.Added" Color="#1A7F37" />
+    <SolidColorBrush x:Key="Status.Modified" Color="#9A6700" />
+    <SolidColorBrush x:Key="Status.Deleted" Color="#CF222E" />
+    <SolidColorBrush x:Key="Status.Renamed" Color="#8250DF" />
+    <SolidColorBrush x:Key="Status.Untracked" Color="#57606A" />
+    <SolidColorBrush x:Key="Status.Conflicted" Color="#BC4C00" />
+
+    <!-- Ref badges in the history -->
+    <SolidColorBrush x:Key="Ref.LocalBranch" Color="#DDF4FF" />
+    <SolidColorBrush x:Key="Ref.RemoteBranch" Color="#EDEDED" />
+    <SolidColorBrush x:Key="Ref.Tag" Color="#FFF8C5" />
+    <SolidColorBrush x:Key="Ref.Head" Color="#DAFBE1" />
+
+    <!-- Review finding severities (white text on top) -->
+    <SolidColorBrush x:Key="Severity.Critical" Color="#C42B1C" />
+    <SolidColorBrush x:Key="Severity.Major" Color="#CA5010" />
+    <SolidColorBrush x:Key="Severity.Minor" Color="#8764B8" />
+    <SolidColorBrush x:Key="Severity.Info" Color="#5C6670" />
+
+    <!-- CI run / job results -->
+    <SolidColorBrush x:Key="Ci.success" Color="#1A7F37" />
+    <SolidColorBrush x:Key="Ci.failure" Color="#CF222E" />
+    <SolidColorBrush x:Key="Ci.timed_out" Color="#CF222E" />
+    <SolidColorBrush x:Key="Ci.cancelled" Color="#6E7781" />
+    <SolidColorBrush x:Key="Ci.skipped" Color="#6E7781" />
+    <SolidColorBrush x:Key="Ci.action_required" Color="#9A6700" />
+    <SolidColorBrush x:Key="Ci.in_progress" Color="#BF8700" />
+    <SolidColorBrush x:Key="Ci.queued" Color="#BF8700" />
+</ResourceDictionary>

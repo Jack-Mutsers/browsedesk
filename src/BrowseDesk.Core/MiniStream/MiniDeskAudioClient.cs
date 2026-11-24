@@ -1,0 +1,128 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace BrowseDesk.Core.MiniStream;
+
+public sealed record Speaker(string Id, string Name, string Model, string Host, int Port, string? StreamId);
+
+public sealed record SpeakerStatus(double Volume, bool Muted, string? AppId, string? AppName, string? MediaState, string? MediaTitle, string? MediaArtist, string? MediaUrl);
+
+public sealed record HelperStream(string Id, string Name, string? Title, string? Artist, string Url, string? IngestUrl, int Listeners, string[]? Speakers);
+
+public sealed record CastResult(string Id, bool Ok, string? Message);
+
+public class MiniDeskAudioException(string message) : Exception(message);
+
+/// <summary>
+/// Client for MiniDesk Audio, the helper on this PC that finds the speakers, plays streams on them and turns a tab's
+/// sound into a stream (the same API the MiniStream extension uses). Only listens on 127.0.0.1 and wants the
+/// X-MiniDesk header.
+/// </summary>
+public sealed class MiniDeskAudioClient(HttpClient http)
+{
+    public const string DefaultAddress = "http://127.0.0.1:47802";
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
+    public static MiniDeskAudioClient Create(string address = DefaultAddress)
+    {
+        var http = new HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(20) };
+        http.DefaultRequestHeaders.Add("X-MiniDesk", "1");
+
+        return new MiniDeskAudioClient(http);
+    }
+
+    public async Task<bool> IsRunningAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await SendAsync<JsonElement>(HttpMethod.Get, "/status", null, cancellationToken);
+            return true;
+        }
+        catch (MiniDeskAudioException)
+        {
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<HelperStream>> StreamsAsync(CancellationToken cancellationToken = default) =>
+        (await SendAsync<StatusResponse>(HttpMethod.Get, "/status", null, cancellationToken)).Streams;
+
+    public Task<Speaker[]> SpeakersAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<Speaker[]>(HttpMethod.Get, "/speakers", null, cancellationToken);
+
+    public Task<Speaker[]> ScanAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<Speaker[]>(HttpMethod.Post, "/speakers/scan", null, cancellationToken);
+
+    public Task<SpeakerStatus> SpeakerStatusAsync(string id, CancellationToken cancellationToken = default) =>
+        SendAsync<SpeakerStatus>(HttpMethod.Get, $"/speakers/{Uri.EscapeDataString(id)}/status", null, cancellationToken);
+
+    public Task<SpeakerStatus> SetVolumeAsync(string id, double? level, bool? muted, CancellationToken cancellationToken = default) =>
+        SendAsync<SpeakerStatus>(HttpMethod.Post, $"/speakers/{Uri.EscapeDataString(id)}/volume", new { level, muted }, cancellationToken);
+
+    public Task StopSpeakerAsync(string id, CancellationToken cancellationToken = default) =>
+        SendAsync<JsonElement?>(HttpMethod.Post, $"/speakers/{Uri.EscapeDataString(id)}/stop", null, cancellationToken);
+
+    public Task<HelperStream> StartIngestAsync(string name, string? artist, int sampleRate, int channels, CancellationToken cancellationToken = default) =>
+        SendAsync<HelperStream>(HttpMethod.Post, "/ingest", new { name, artist, sampleRate, channels }, cancellationToken);
+
+    public async Task<IReadOnlyList<CastResult>> CastAsync(string streamId, IEnumerable<string> speakerIds, CancellationToken cancellationToken = default) =>
+        (await SendAsync<CastResponse>(HttpMethod.Post, $"/streams/{Uri.EscapeDataString(streamId)}/cast", new { speakerIds = speakerIds.ToArray() }, cancellationToken)).Results;
+
+    public Task StopStreamAsync(string streamId, CancellationToken cancellationToken = default) =>
+        SendAsync<JsonElement?>(HttpMethod.Delete, $"/streams/{Uri.EscapeDataString(streamId)}", null, cancellationToken);
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body, options: Json);
+        }
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.SendAsync(request, cancellationToken);
+        }
+        catch (HttpRequestException)
+        {
+            throw new MiniDeskAudioException("MiniDesk Audio is not running on this PC.");
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new MiniDeskAudioException("MiniDesk Audio did not answer in time.");
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                string? message = null;
+                try
+                {
+                    message = (await response.Content.ReadFromJsonAsync<ErrorResponse>(Json, cancellationToken)).Message;
+                }
+                catch (Exception exception) when (exception is JsonException or NotSupportedException)
+                {
+                }
+
+                throw new MiniDeskAudioException(message ?? $"MiniDesk Audio answered {(int)response.StatusCode}.");
+            }
+
+            if (response.StatusCode == System.Net.HttpStatusCode.NoContent)
+            {
+                return default!;
+            }
+
+            return (await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken))!;
+        }
+    }
+
+    private sealed record StatusResponse(HelperStream[] Streams);
+
+    private sealed record CastResponse(CastResult[] Results);
+
+    private readonly record struct ErrorResponse(string? Message);
+}
