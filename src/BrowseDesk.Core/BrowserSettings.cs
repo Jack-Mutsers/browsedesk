@@ -39,6 +39,9 @@ public sealed class BrowserSettings
 
     public bool FavoritesBarVisible { get; set; } = true;
 
+    /// <summary>Open YouTube links without start_radio and the automatic Mix playlist (see <see cref="YouTubeMix"/>).</summary>
+    public bool BlockYouTubeMixes { get; set; } = true;
+
     /// <summary>uBlock Origin Lite was installed (or deliberately removed: then it is not installed again).</summary>
     public bool UBlockLiteHandled { get; set; }
 

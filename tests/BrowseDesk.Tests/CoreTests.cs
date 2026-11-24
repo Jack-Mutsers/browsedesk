@@ -287,3 +287,24 @@ public class MiniDeskAudioClientTests
         Assert.Equal([HttpMethod.Post, HttpMethod.Delete], helper.Requests.Select(request => request.Method));
     }
 }
+
+public class YouTubeMixTests
+{
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=abc&list=RDabc&start_radio=1", "https://www.youtube.com/watch?v=abc")]
+    [InlineData("https://www.youtube.com/watch?v=abc&list=RDMMabc&index=3&pp=xyz", "https://www.youtube.com/watch?v=abc")]
+    [InlineData("https://www.youtube.com/watch?v=abc&start_radio=1&t=42s", "https://www.youtube.com/watch?v=abc&t=42s")]
+    [InlineData("https://m.youtube.com/watch?v=abc&list=RDabc#comments", "https://m.youtube.com/watch?v=abc#comments")]
+    [InlineData("https://youtu.be/abc?list=RDabc&start_radio=1", "https://youtu.be/abc")]
+    public void StripsTheMix(string url, string expected) => Assert.Equal(expected, YouTubeMix.Strip(url));
+
+    [Theory]
+    [InlineData("https://www.youtube.com/watch?v=abc")]
+    [InlineData("https://www.youtube.com/watch?v=abc&list=PLmine&index=2")]
+    [InlineData("https://www.youtube.com/")]
+    [InlineData("https://music.youtube.com/watch?v=abc&list=RDAMVMabc")]
+    [InlineData("https://example.com/watch?v=abc&start_radio=1")]
+    [InlineData("about:blank")]
+    [InlineData(null)]
+    public void LeavesOtherLinksAlone(string? url) => Assert.Null(YouTubeMix.Strip(url));
+}

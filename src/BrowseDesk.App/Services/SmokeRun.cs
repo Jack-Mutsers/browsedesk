@@ -100,6 +100,22 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["captureRmsAfterNewElement"] = Math.Round(afterNewElement, 4);
             var followsChanges = afterNewSource > 0.05 && afterNewElement > 0.05;
 
+            // "Block YouTube Mixes" (on by default): a Mix link opens without it, also when YouTube moves on inside the
+            // page. A local page plays the part of www.youtube.com; nothing goes to the real YouTube.
+            var youtube = Path.Combine(folder, "youtube");
+            Directory.CreateDirectory(youtube);
+            File.WriteAllText(Path.Combine(youtube, "watch.html"), "<!doctype html><title>Fake YouTube</title><p>watch</p>");
+            tab.Core.SetVirtualHostNameToFolderMapping("www.youtube.com", youtube, CoreWebView2HostResourceAccessKind.Allow);
+            tab.Navigate("https://www.youtube.com/watch.html?v=abc&list=RDabc&start_radio=1");
+            await Task.Delay(2500);
+            result["mixLinkOpenedAs"] = tab.Core.Source;
+            await tab.Core.ExecuteScriptAsync("history.pushState({}, '', '/watch.html?v=def&list=RDdef&start_radio=1')");
+            await Task.Delay(2500);
+            result["mixInPageOpenedAs"] = tab.Core.Source;
+            var blocksMixes = (string)result["mixLinkOpenedAs"]! == "https://www.youtube.com/watch.html?v=abc"
+                && (string)result["mixInPageOpenedAs"]! == "https://www.youtube.com/watch.html?v=def";
+            tab.Core.ClearVirtualHostNameToFolderMapping("www.youtube.com");
+
             var profile = tab.Core.Profile;
             var test = await window.Extensions.AddFromPathAsync(profile, WriteTestExtension());
             result["testExtension"] = test.Name;
@@ -122,7 +138,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
             result["windowIcon"] = window.Icon is BitmapSource icon ? $"{icon.PixelWidth} px" : null;
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && blocksMixes
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }

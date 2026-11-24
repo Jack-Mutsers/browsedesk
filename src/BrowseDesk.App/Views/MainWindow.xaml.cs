@@ -132,7 +132,7 @@ public partial class MainWindow : Window
 
     private async Task<BrowserTab> CreateTabAsync()
     {
-        var tab = new BrowserTab();
+        var tab = new BrowserTab { BlockYouTubeMixes = settings.BlockYouTubeMixes };
         tab.View.Visibility = Visibility.Hidden;
         BrowserHost.Children.Add(tab.View);
         tabs.Add(tab);
@@ -449,6 +449,15 @@ public partial class MainWindow : Window
         var favoritesBar = new MenuItem { Header = "Show favorites bar", IsCheckable = true, IsChecked = settings.FavoritesBarVisible, InputGestureText = "Ctrl+Shift+B" };
         favoritesBar.Click += (_, _) => ToggleFavoritesBar();
         menu.Items.Add(favoritesBar);
+        var mixes = new MenuItem
+        {
+            Header = "Block YouTube Mixes",
+            ToolTip = "Opens YouTube videos without start_radio and the automatic Mix playlist, so YouTube adds no videos of its own",
+            IsCheckable = true,
+            IsChecked = settings.BlockYouTubeMixes,
+        };
+        mixes.Click += (_, _) => SetBlockYouTubeMixes(mixes.IsChecked);
+        menu.Items.Add(mixes);
         menu.IsOpen = true;
     }
 
@@ -483,6 +492,17 @@ public partial class MainWindow : Window
                 ToggleFavoritesBar();
             }
         }
+    }
+
+    private void SetBlockYouTubeMixes(bool block)
+    {
+        settings.BlockYouTubeMixes = block;
+        foreach (var tab in tabs)
+        {
+            tab.BlockYouTubeMixes = block;
+        }
+
+        SaveSettings();
     }
 
     private void ToggleFavoritesBar()

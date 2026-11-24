@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using BrowseDesk.Core;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 
@@ -37,14 +38,34 @@ public sealed class BrowserTab : INotifyPropertyChanged
     /// <summary>The tab streams to speakers through MiniStream.</summary>
     public bool IsStreaming { get => isStreaming; set => Set(ref isStreaming, value); }
 
+    /// <summary>Opens YouTube links without their automatic Mix (<see cref="YouTubeMix"/>).</summary>
+    public bool BlockYouTubeMixes { get; set; }
+
     public async Task InitializeAsync(CoreWebView2Environment environment)
     {
         await View.EnsureCoreWebView2Async(environment);
         Core.Settings.IsStatusBarEnabled = true;
 
         Core.DocumentTitleChanged += (_, _) => Title = string.IsNullOrWhiteSpace(Core.DocumentTitle) ? Core.Source : Core.DocumentTitle;
-        Core.SourceChanged += (_, _) => Url = Core.Source;
-        Core.NavigationStarting += (_, _) => IsLoading = true;
+        Core.SourceChanged += (_, _) =>
+        {
+            Url = Core.Source;
+
+            // YouTube moves to the next video inside the page (no NavigationStarting): open it again without the Mix.
+            if (BlockYouTubeMixes && YouTubeMix.Strip(Core.Source) is { } clean)
+            {
+                View.Dispatcher.BeginInvoke(() => Core.Navigate(clean));
+            }
+        };
+        Core.NavigationStarting += (_, e) =>
+        {
+            IsLoading = true;
+            if (BlockYouTubeMixes && YouTubeMix.Strip(e.Uri) is { } clean)
+            {
+                e.Cancel = true;
+                View.Dispatcher.BeginInvoke(() => Core.Navigate(clean));
+            }
+        };
         Core.NavigationCompleted += (_, _) => IsLoading = false;
         Core.IsDocumentPlayingAudioChanged += (_, _) => IsAudible = Core.IsDocumentPlayingAudio;
     }
