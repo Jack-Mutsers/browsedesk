@@ -10,7 +10,8 @@ public sealed record CaptureInfo(int SampleRate, int Channels, string Title, str
 /// <summary>
 /// Captures the sound of a tab's main video or audio element through Assets/tab-capture.js. The script sends 16-bit
 /// PCM and what plays as WebView2 web messages. A full page load in the tab ends the script, so the capture is
-/// started again once the new page has loaded (an in-page change, like YouTube's next video, needs nothing).
+/// started again once the new page has loaded, and picks up the page's video when it appears. In-page changes (YouTube's
+/// next video, a new player element) are followed by the script itself.
 /// </summary>
 public sealed class TabCapture : IDisposable
 {
@@ -147,7 +148,7 @@ public sealed class TabCapture : IDisposable
 
         try
         {
-            await CallAsync("start");
+            await CallAsync("restart");
         }
         catch (InvalidOperationException exception)
         {

@@ -76,6 +76,29 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             var quietRms = samples.Count == 0 ? 0 : Math.Sqrt(samples.Average(sample => (double)sample * sample)) / short.MaxValue;
             result["captureRmsAtPageVolume25"] = Math.Round(quietRms, 4);
             var keepsLevel = quietRms > rms * 0.8;
+            await tab.Core.ExecuteScriptAsync("document.getElementById('tone').volume = 1");
+
+            // A new video in the same player (YouTube's next video): the element gets another source mid-capture.
+            // Then the page swaps in a new element. The sound must keep coming without reconnecting.
+            samples.Clear();
+            await capture.StartAsync();
+            await Task.Delay(1000);
+            await tab.Core.ExecuteScriptAsync("(() => { const t = document.getElementById('tone'); t.src = 'tone2.wav'; t.play(); })()");
+            await Task.Delay(3000);
+            var afterNewSource = TailRms(samples);
+            await tab.Core.ExecuteScriptAsync("""
+                (() => {
+                    document.getElementById('tone').remove();
+                    const a = document.createElement('audio'); a.id = 'tone'; a.src = 'tone.wav'; a.loop = true;
+                    document.body.append(a); a.play();
+                })()
+                """);
+            await Task.Delay(3000);
+            var afterNewElement = TailRms(samples);
+            await capture.StopAsync();
+            result["captureRmsAfterNewSource"] = Math.Round(afterNewSource, 4);
+            result["captureRmsAfterNewElement"] = Math.Round(afterNewElement, 4);
+            var followsChanges = afterNewSource > 0.05 && afterNewElement > 0.05;
 
             var profile = tab.Core.Profile;
             var test = await window.Extensions.AddFromPathAsync(profile, WriteTestExtension());
@@ -99,7 +122,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
             result["windowIcon"] = window.Icon is BitmapSource icon ? $"{icon.PixelWidth} px" : null;
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
@@ -114,14 +137,37 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         Application.Current.Shutdown();
     }
 
-    /// <summary>A page that plays a 440 Hz tone in a loop; returns its folder.</summary>
+    /// <summary>RMS (0..1) of the last second of captured stereo 48 kHz samples.</summary>
+    private static double TailRms(List<short> samples)
+    {
+        var tail = samples.Skip(Math.Max(0, samples.Count - 96000)).ToList();
+        return tail.Count == 0 ? 0 : Math.Sqrt(tail.Average(sample => (double)sample * sample)) / short.MaxValue;
+    }
+
+    /// <summary>A page that plays a 440 Hz tone in a loop (tone2.wav is 660 Hz, for a source change); returns its folder.</summary>
     private string WriteTestPage()
     {
         var site = Path.Combine(folder, "site");
         Directory.CreateDirectory(site);
+        WriteTone(Path.Combine(site, "tone.wav"), 440);
+        WriteTone(Path.Combine(site, "tone2.wav"), 660);
 
+        var page = Path.Combine(site, "index.html");
+        File.WriteAllText(page, """
+            <!doctype html>
+            <title>BrowseDesk smoke test</title>
+            <h1>BrowseDesk smoke test</h1>
+            <audio id="tone" src="tone.wav" loop autoplay controls></audio>
+            <script>document.getElementById('tone').play();</script>
+            """);
+
+        return site;
+    }
+
+    private static void WriteTone(string path, int frequency)
+    {
         const int rate = 48000;
-        using (var wav = new BinaryWriter(File.Create(Path.Combine(site, "tone.wav"))))
+        using (var wav = new BinaryWriter(File.Create(path)))
         {
             const int samples = rate * 2;
             wav.Write("RIFF"u8);
@@ -138,20 +184,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             wav.Write(samples * 2);
             for (var i = 0; i < samples; i++)
             {
-                wav.Write((short)(Math.Sin(2 * Math.PI * 440 * i / rate) * 12000));
+                wav.Write((short)(Math.Sin(2 * Math.PI * frequency * i / rate) * 12000));
             }
         }
-
-        var page = Path.Combine(site, "index.html");
-        File.WriteAllText(page, """
-            <!doctype html>
-            <title>BrowseDesk smoke test</title>
-            <h1>BrowseDesk smoke test</h1>
-            <audio id="tone" src="tone.wav" loop autoplay controls></audio>
-            <script>document.getElementById('tone').play();</script>
-            """);
-
-        return site;
     }
 
     private string WriteTestExtension()

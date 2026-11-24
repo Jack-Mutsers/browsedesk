@@ -2,6 +2,10 @@
 // with captureStream() and hands it to BrowseDesk as 16-bit PCM through WebView2's message channel
 // (chrome.webview.postMessage), together with what plays. BrowseDesk mutes the tab itself (WebView2's IsMuted)
 // for "only on the speakers"; captureStream() is not affected by that.
+//
+// Players change under a running capture: YouTube's next video gives the same element a new source (its captured
+// track ends and a new one may or may not be announced), and some pages swap in another element. A check every
+// half second follows the main element and its live audio track, so the sound continues without reconnecting.
 (() => {
     if (window.__browseDeskCapture) {
         return;
@@ -48,14 +52,80 @@
         return btoa(binary);
     }
 
-    /** (Re)connects the captured audio; a new video in the same player brings new tracks. */
+    function captureOf(element) {
+        return typeof element.captureStream === 'function' ? element.captureStream() : element.mozCaptureStream();
+    }
+
+    /** The newest live audio track: a source change can add a track while the old one stays "live" but silent. */
+    function liveAudioTrack(stream) {
+        return stream?.getAudioTracks().filter((track) => track.readyState === 'live').at(-1) ?? null;
+    }
+
+    function stopStream(stream) {
+        if (stream) {
+            stream.onaddtrack = null;
+            stream.onremovetrack = null;
+            stream.getTracks().forEach((track) => track.stop());
+        }
+    }
+
+    /** Feeds the processor from the stream's live audio track; does nothing while that is already the case. */
     function connectSource(state) {
+        const track = liveAudioTrack(state.stream);
+        if (track === state.track) {
+            return;
+        }
+
         try { state.source?.disconnect(); } catch {}
         state.source = null;
-        if (state.stream.getAudioTracks().length > 0) {
-            state.source = state.context.createMediaStreamSource(state.stream);
+        state.track = track;
+        if (track) {
+            state.source = state.context.createMediaStreamSource(new MediaStream([track]));
             state.source.connect(state.processor);
         }
+    }
+
+    /** Captures another element, or the same one again after its source changed (a fresh stream). */
+    function attach(state, element) {
+        stopStream(state.stream);
+        state.element?.removeEventListener('loadeddata', state.onLoaded);
+        state.element = element;
+        state.sourceUrl = element?.currentSrc ?? '';
+        state.stream = element ? captureOf(element) : null;
+        state.recapturedAt = performance.now();
+        element?.addEventListener('loadeddata', state.onLoaded);
+        if (state.stream) {
+            state.stream.onaddtrack = () => connectSource(state);
+            state.stream.onremovetrack = () => connectSource(state);
+        }
+        connectSource(state);
+    }
+
+    /** Follows the page: a new main element, or a playing element whose captured track has ended. */
+    function follow(state) {
+        if (current !== state) {
+            return;
+        }
+
+        const element = mainMediaElement();
+        if (element && element !== state.element) {
+            attach(state, element);
+            return;
+        }
+
+        // A new source in the same element (YouTube's next video): the old captured track goes quiet without ending.
+        if (state.element && state.element.currentSrc && state.element.currentSrc !== state.sourceUrl) {
+            attach(state, state.element);
+            return;
+        }
+
+        const playing = state.element && !state.element.paused && !state.element.ended && state.element.readyState > 2;
+        if (playing && !liveAudioTrack(state.stream) && performance.now() - state.recapturedAt > 1500) {
+            attach(state, state.element);
+            return;
+        }
+
+        connectSource(state);
     }
 
     function stop() {
@@ -65,53 +135,59 @@
 
         const state = current;
         current = null;
+        clearInterval(state.followCheck);
         clearInterval(state.playingCheck);
+        state.element?.removeEventListener('loadeddata', state.onLoaded);
         state.processor.onaudioprocess = null;
-        state.stream.onaddtrack = null;
         try { state.source?.disconnect(); } catch {}
         state.processor.disconnect();
-        state.stream.getTracks().forEach((track) => track.stop());
+        stopStream(state.stream);
         state.context.close().catch(() => {});
         return true;
     }
 
-    window.__browseDeskCapture = {
-        /** Starts capturing; returns what BrowseDesk needs to open the stream. */
-        async start() {
-            stop();
-            const element = mainMediaElement();
-            if (!element) {
-                throw new Error('There is no video or audio in this tab.');
+    /** Starts capturing; with waitForMedia (after a page load) a page without media yet is fine: it is picked up when it appears. */
+    async function start(waitForMedia) {
+        stop();
+        const element = mainMediaElement();
+        if (!element && !waitForMedia) {
+            throw new Error('There is no video or audio in this tab.');
+        }
+
+        const context = new AudioContext();
+        await context.resume();
+
+        // A ScriptProcessor only runs when connected to the destination; it writes nothing, so it adds no sound.
+        const processor = context.createScriptProcessor(4096, 2, 2);
+        processor.connect(context.destination);
+        processor.onaudioprocess = (event) => {
+            if (current?.processor === processor) {
+                post({ type: 'pcm', data: toBase64(event.inputBuffer.getChannelData(0), event.inputBuffer.getChannelData(1)) });
             }
+        };
 
-            const stream = typeof element.captureStream === 'function' ? element.captureStream() : element.mozCaptureStream();
-            const context = new AudioContext();
-            await context.resume();
+        const state = { element: null, sourceUrl: '', stream: null, track: null, context, processor, source: null, lastPlaying: '', recapturedAt: 0 };
+        state.onLoaded = () => follow(state);
+        current = state;
+        attach(state, element);
+        state.followCheck = setInterval(() => follow(state), 500);
+        state.playingCheck = setInterval(() => {
+            const playing = nowPlaying();
+            const key = JSON.stringify(playing);
+            if (current === state && key !== state.lastPlaying) {
+                state.lastPlaying = key;
+                post({ type: 'nowPlaying', ...playing });
+            }
+        }, 2000);
 
-            // A ScriptProcessor only runs when connected to the destination; it writes nothing, so it adds no sound.
-            const processor = context.createScriptProcessor(4096, 2, 2);
-            processor.connect(context.destination);
-            processor.onaudioprocess = (event) => {
-                if (current?.processor === processor) {
-                    post({ type: 'pcm', data: toBase64(event.inputBuffer.getChannelData(0), event.inputBuffer.getChannelData(1)) });
-                }
-            };
+        return { sampleRate: context.sampleRate, channels: 2, ...nowPlaying() };
+    }
 
-            const state = { element, stream, context, processor, source: null, lastPlaying: '' };
-            connectSource(state);
-            stream.onaddtrack = () => connectSource(state);
-            state.playingCheck = setInterval(() => {
-                const playing = nowPlaying();
-                const key = JSON.stringify(playing);
-                if (current === state && key !== state.lastPlaying) {
-                    state.lastPlaying = key;
-                    post({ type: 'nowPlaying', ...playing });
-                }
-            }, 2000);
-            current = state;
+    window.__browseDeskCapture = {
+        start: () => start(false),
 
-            return { sampleRate: context.sampleRate, channels: 2, ...nowPlaying() };
-        },
+        /** Starts again after a page load in the tab. */
+        restart: () => start(true),
 
         stop,
 
@@ -132,7 +208,12 @@
 
         status() {
             const element = current?.element ?? mainMediaElement();
-            return { streaming: current !== null, hasMedia: element !== null, paused: element ? element.paused : null };
+            return {
+                streaming: current !== null,
+                hasMedia: element !== null,
+                paused: element ? element.paused : null,
+                capturing: liveAudioTrack(current?.stream) !== null,
+            };
         },
     };
 })();
