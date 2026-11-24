@@ -4,7 +4,7 @@
         xmlns:v="clr-namespace:BrowseDesk.App.Views"
         xmlns:s="clr-namespace:BrowseDesk.App.Services"
         xmlns:c="clr-namespace:BrowseDesk.Core;assembly=BrowseDesk.Core"
-        Title="BrowseDesk" Width="1320" Height="860" MinWidth="640" MinHeight="400"
+        Title="BrowseDesk" Icon="/Assets/browsedesk.ico" Width="1320" Height="860" MinWidth="640" MinHeight="400"
         Background="{DynamicResource App.Background}">
     <Window.Resources>
         <Style x:Key="BarButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">

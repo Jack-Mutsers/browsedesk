@@ -97,10 +97,11 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             SaveImage((FrameworkElement)historyWindow.Content, historyWindow, "history.png");
             historyWindow.Close();
             result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
+            result["windowIcon"] = window.Icon is BitmapSource icon ? $"{icon.PixelWidth} px" : null;
 
             result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
-                && visits.Any(visit => visit.Title == "BrowseDesk smoke test");
+                && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
         catch (Exception exception)
         {

@@ -9,6 +9,7 @@
     <RootNamespace>BrowseDesk.App</RootNamespace>
     <Description>BrowseDesk web browser with MiniStream</Description>
     <AssemblyTitle>BrowseDesk</AssemblyTitle>
+    <ApplicationIcon>Assets\browsedesk.ico</ApplicationIcon>
     <!-- WPF Fluent theme (ThemeMode) is marked experimental in .NET 9/10. -->
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>
@@ -20,6 +21,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\tab-capture.js" LogicalName="tab-capture.js" />
+    <Resource Include="Assets\browsedesk.ico" />
   </ItemGroup>
 
 </Project>
