@@ -689,6 +689,8 @@ public partial class MainWindow : Window
             ThemeService.RestartAfterExit();
         }
 
-        Close();
+        // Closed again only after this Closing event has finished: a Close() inside it (when there was no stream to
+        // stop, nothing above waits) is ignored by WPF, which left the window open.
+        _ = Dispatcher.BeginInvoke(Close);
     }
 }
