@@ -35,16 +35,16 @@
                       Checked="OnOnlyOnSpeakersChanged" Unchecked="OnOnlyOnSpeakersChanged" />
             <Grid Margin="0,10,0,0">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="2*" />
-                    <ColumnDefinition Width="6" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="6" />
-                    <ColumnDefinition Width="1.4*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="6" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button x:Name="Connect" Content="Connect" Click="OnConnect" Background="{DynamicResource App.Accent}" Foreground="White"
                         HorizontalAlignment="Stretch" ToolTip="Stream this tab to the ticked speakers" />
-                <Button x:Name="Pause" Grid.Column="2" Content="Pause" Click="OnPause" HorizontalAlignment="Stretch" />
-                <Button x:Name="DisconnectAll" Grid.Column="4" Content="Disconnect all" Click="OnDisconnectAll" HorizontalAlignment="Stretch" />
+                <Button x:Name="Pause" Grid.Column="2" Content="Pause" Click="OnPause" Padding="12,4" />
+                <Button x:Name="DisconnectAll" Grid.Column="4" Content="Disconnect all" Click="OnDisconnectAll" Padding="12,4" />
             </Grid>
             <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,10,0,0" MinHeight="18" />
         </StackPanel>

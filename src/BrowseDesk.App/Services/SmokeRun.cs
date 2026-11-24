@@ -24,6 +24,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             var tab = window.Current!;
             var site = WriteTestPage();
 
+            // Muted for the whole run, so the test tone never reaches the speakers or headphones of this PC.
+            tab.Core.IsMuted = true;
+
             // A file:// page counts as cross-origin for captureStream(); a virtual host is a normal origin.
             tab.Core.SetVirtualHostNameToFolderMapping("smoke.test", site, CoreWebView2HostResourceAccessKind.Allow);
             var loaded = new TaskCompletionSource<bool>();
@@ -44,8 +47,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
             result["pagePlaysAudio"] = tab.Core.IsDocumentPlayingAudio;
 
-            // Capture while the tab is muted: the capture must still get the full sound.
-            tab.Core.IsMuted = true;
+            // The tab is muted from the start (above): the capture must still get the full sound.
             using var capture = new TabCapture(tab.Core);
             var samples = new List<short>();
             capture.Pcm += pcm =>
@@ -58,7 +60,6 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             var info = await capture.StartAsync();
             await Task.Delay(3000);
             await capture.StopAsync();
-            tab.Core.IsMuted = false;
 
             var rms = samples.Count == 0 ? 0 : Math.Sqrt(samples.Average(sample => (double)sample * sample)) / short.MaxValue;
             result["captureSampleRate"] = info.SampleRate;
@@ -78,8 +79,18 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
             await Screenshot(tab.Core);
 
+            // The visit to the test page is in the history, and the history window shows it.
+            var visits = window.History.Search("smoke.test");
+            result["historyVisits"] = visits.Select(visit => $"{visit.Title} ({visit.Url})").ToArray();
+            var historyWindow = window.OpenHistory();
+            await Task.Delay(800);
+            SaveImage((FrameworkElement)historyWindow.Content, historyWindow, "history.png");
+            historyWindow.Close();
+            result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
+
             result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02
-                && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!;
+                && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
+                && visits.Any(visit => visit.Title == "BrowseDesk smoke test");
         }
         catch (Exception exception)
         {
@@ -156,13 +167,25 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, page);
         }
 
-        var content = (FrameworkElement)window.Content;
-        var dpi = VisualTreeHelper.GetDpi(window);
+        SaveImage((FrameworkElement)window.Content, window, "window.png");
+    }
+
+    /// <summary>Renders a window's content to a PNG (WebView2's own pixels are not included; see page.png for those).</summary>
+    private void SaveImage(FrameworkElement content, Window owner, string name)
+    {
+        var dpi = VisualTreeHelper.GetDpi(owner);
         var bitmap = new RenderTargetBitmap((int)(content.ActualWidth * dpi.DpiScaleX), (int)(content.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var background = new DrawingVisual();
+        using (var context = background.RenderOpen())
+        {
+            context.DrawRectangle(owner.Background, null, new Rect(0, 0, content.ActualWidth, content.ActualHeight));
+        }
+
+        bitmap.Render(background);
         bitmap.Render(content);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        await using var file = File.Create(Path.Combine(folder, "window.png"));
+        using var file = File.Create(Path.Combine(folder, name));
         encoder.Save(file);
     }
 }

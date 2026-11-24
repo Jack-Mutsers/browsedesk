@@ -20,8 +20,12 @@ public partial class MainWindow : Window
     private readonly string? smokeFolder;
     private readonly IReadOnlyList<string> startUrls;
     private readonly ExtensionManager extensions;
+    private readonly ObservableCollection<Favorite> favorites;
+    private readonly HistoryStore history;
+    private HistoryWindow? historyWindow;
     private CoreWebView2Environment? environment;
     private bool closing;
+    private bool restartAfterClose;
     private WindowState stateBeforeFullScreen;
 
     public MainWindow(AppPaths paths, BrowserSettings settings, string? smokeFolder, IReadOnlyList<string> startUrls)
@@ -32,8 +36,21 @@ public partial class MainWindow : Window
         this.startUrls = startUrls;
         extensions = new ExtensionManager(paths, new HttpClient { Timeout = TimeSpan.FromMinutes(2) });
 
+        history = new HistoryStore(paths.History);
+        favorites = new ObservableCollection<Favorite>(settings.Favorites);
+        favorites.CollectionChanged += (_, _) =>
+        {
+            settings.Favorites = [.. favorites];
+            SaveSettings();
+            NoFavorites.Visibility = favorites.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateStar();
+        };
+
         InitializeComponent();
         Tabs.ItemsSource = tabs;
+        FavoritesBar.ItemsSource = favorites;
+        NoFavorites.Visibility = favorites.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        FavoritesRow.Visibility = settings.FavoritesBarVisible ? Visibility.Visible : Visibility.Collapsed;
         MiniStreamToggle.IsChecked = settings.MiniStreamPanelOpen;
         ShowMiniStream(settings.MiniStreamPanelOpen);
 
@@ -46,6 +63,9 @@ public partial class MainWindow : Window
         AddShortcut(Key.Left, ModifierKeys.Alt, () => OnBack(this, new RoutedEventArgs()));
         AddShortcut(Key.Right, ModifierKeys.Alt, () => OnForward(this, new RoutedEventArgs()));
         AddShortcut(Key.M, ModifierKeys.Control | ModifierKeys.Shift, () => MiniStreamToggle.IsChecked = MiniStreamToggle.IsChecked != true);
+        AddShortcut(Key.D, ModifierKeys.Control, () => OnStar(this, new RoutedEventArgs()));
+        AddShortcut(Key.B, ModifierKeys.Control | ModifierKeys.Shift, ToggleFavoritesBar);
+        AddShortcut(Key.H, ModifierKeys.Control, ShowHistory);
 
         Loaded += async (_, _) => await StartAsync();
     }
@@ -55,6 +75,15 @@ public partial class MainWindow : Window
     internal IReadOnlyList<BrowserTab> OpenTabs => tabs;
 
     internal ExtensionManager Extensions => extensions;
+
+    internal HistoryStore History => history;
+
+    /// <summary>For the smoke run: opens the history window and returns it.</summary>
+    internal HistoryWindow OpenHistory()
+    {
+        ShowHistory();
+        return historyWindow!;
+    }
 
     private async Task StartAsync()
     {
@@ -108,11 +137,22 @@ public partial class MainWindow : Window
         BrowserHost.Children.Add(tab.View);
         tabs.Add(tab);
         await tab.InitializeAsync(environment!);
+        tab.Core.Profile.PreferredColorScheme = ThemeService.ColorSchemeFor(settings.Theme);
 
         tab.Core.NewWindowRequested += OnNewWindowRequested;
         tab.Core.ContainsFullScreenElementChanged += (_, _) => SetFullScreen(tab.Core.ContainsFullScreenElement);
         tab.Core.HistoryChanged += (_, _) => UpdateToolbar();
         tab.PropertyChanged += OnTabChanged;
+
+        // BrowseDesk's own history: a visit when a page has loaded, its title once the page has set it.
+        tab.Core.NavigationCompleted += (_, e) =>
+        {
+            if (e.IsSuccess)
+            {
+                RecordHistory(() => history.Visit(tab.Core.Source, tab.Core.DocumentTitle));
+            }
+        };
+        tab.Core.DocumentTitleChanged += (_, _) => RecordHistory(() => history.UpdateTitle(tab.Core.Source, tab.Core.DocumentTitle));
 
         return tab;
     }
@@ -185,6 +225,7 @@ public partial class MainWindow : Window
             Address.Text = AddressInput.Display(tab?.Url);
         }
 
+        UpdateStar();
         Back.IsEnabled = tab?.View.CanGoBack == true;
         Forward.IsEnabled = tab?.View.CanGoForward == true;
         ReloadGlyph.Text = tab?.IsLoading == true ? "" : "";
@@ -390,9 +431,204 @@ public partial class MainWindow : Window
         return item;
     }
 
+    private void OnSettings(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = SettingsButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var theme = new MenuItem { Header = "Theme" };
+        foreach (var (choice, label) in new[] { (ThemePreference.System, "System (follow Windows)"), (ThemePreference.Light, "Light"), (ThemePreference.Dark, "Dark") })
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true, IsChecked = settings.Theme == choice };
+            item.Click += (_, _) => ChangeTheme(choice);
+            theme.Items.Add(item);
+        }
+
+        menu.Items.Add(theme);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(new MenuItem { Header = "History", InputGestureText = "Ctrl+H" });
+        ((MenuItem)menu.Items[^1]).Click += (_, _) => ShowHistory();
+        var favoritesBar = new MenuItem { Header = "Show favorites bar", IsCheckable = true, IsChecked = settings.FavoritesBarVisible, InputGestureText = "Ctrl+Shift+B" };
+        favoritesBar.Click += (_, _) => ToggleFavoritesBar();
+        menu.Items.Add(favoritesBar);
+        menu.IsOpen = true;
+    }
+
+    // ---- Favorites ------------------------------------------------------------------------------------------------
+
+    private void UpdateStar()
+    {
+        var saved = Current?.Url is { } url && favorites.Any(favorite => favorite.Url == url);
+        StarGlyph.Text = saved ? "" : "";
+        StarGlyph.Foreground = saved ? (System.Windows.Media.Brush)FindResource("App.Accent") : (System.Windows.Media.Brush)FindResource("App.Text");
+        StarButton.ToolTip = saved ? "Remove from favorites (Ctrl+D)" : "Add to favorites (Ctrl+D)";
+        StarButton.IsEnabled = Current?.Url is { } address && HistoryStore.IsRecorded(address);
+    }
+
+    /// <summary>Adds the current page to the favorites bar, or removes it when it is there already.</summary>
+    private void OnStar(object sender, RoutedEventArgs e)
+    {
+        if (Current is not { Url: { } url } tab || !HistoryStore.IsRecorded(url))
+        {
+            return;
+        }
+
+        if (favorites.FirstOrDefault(favorite => favorite.Url == url) is { } existing)
+        {
+            favorites.Remove(existing);
+        }
+        else
+        {
+            favorites.Add(new Favorite(string.IsNullOrWhiteSpace(tab.Title) ? url : tab.Title, url));
+            if (!settings.FavoritesBarVisible)
+            {
+                ToggleFavoritesBar();
+            }
+        }
+    }
+
+    private void ToggleFavoritesBar()
+    {
+        settings.FavoritesBarVisible = !settings.FavoritesBarVisible;
+        FavoritesRow.Visibility = settings.FavoritesBarVisible ? Visibility.Visible : Visibility.Collapsed;
+        SaveSettings();
+    }
+
+    private static Favorite? FavoriteOf(object sender) => (sender as FrameworkElement)?.DataContext as Favorite;
+
+    /// <summary>A click opens it here; Ctrl+click opens a new tab (a middle click too, see <see cref="OnFavoriteMouseUp"/>).</summary>
+    private void OnFavoriteClick(object sender, RoutedEventArgs e)
+    {
+        if (FavoriteOf(sender) is not { } favorite)
+        {
+            return;
+        }
+
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || Current is null)
+        {
+            _ = NewTabAsync(favorite.Url);
+        }
+        else
+        {
+            Current.Navigate(favorite.Url);
+        }
+    }
+
+    private void OnFavoriteMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton == MouseButton.Middle && FavoriteOf(sender) is { } favorite)
+        {
+            _ = NewTabAsync(favorite.Url);
+            e.Handled = true;
+        }
+    }
+
+    private void OnFavoriteNewTab(object sender, RoutedEventArgs e)
+    {
+        if (FavoriteOf(sender) is { } favorite)
+        {
+            _ = NewTabAsync(favorite.Url);
+        }
+    }
+
+    private void OnFavoriteRename(object sender, RoutedEventArgs e)
+    {
+        if (FavoriteOf(sender) is { } favorite && InputDialog.Ask(this, "Rename favorite", "Name on the favorites bar:", favorite.Title) is { } title)
+        {
+            favorites[favorites.IndexOf(favorite)] = favorite with { Title = title };
+        }
+    }
+
+    private void OnFavoriteMoveLeft(object sender, RoutedEventArgs e) => MoveFavorite(sender, -1);
+
+    private void OnFavoriteMoveRight(object sender, RoutedEventArgs e) => MoveFavorite(sender, 1);
+
+    private void MoveFavorite(object sender, int step)
+    {
+        if (FavoriteOf(sender) is { } favorite)
+        {
+            var index = favorites.IndexOf(favorite);
+            var target = Math.Clamp(index + step, 0, favorites.Count - 1);
+            if (target != index)
+            {
+                favorites.Move(index, target);
+            }
+        }
+    }
+
+    private void OnFavoriteRemove(object sender, RoutedEventArgs e)
+    {
+        if (FavoriteOf(sender) is { } favorite)
+        {
+            favorites.Remove(favorite);
+        }
+    }
+
+    // ---- History --------------------------------------------------------------------------------------------------
+
+    private void ShowHistory()
+    {
+        if (historyWindow is { IsLoaded: true })
+        {
+            historyWindow.Activate();
+            return;
+        }
+
+        historyWindow = new HistoryWindow(history, (url, newTab) =>
+        {
+            if (newTab || Current is null)
+            {
+                _ = NewTabAsync(url);
+            }
+            else
+            {
+                Current.Navigate(url);
+            }
+        }) { Owner = this };
+        historyWindow.Show();
+    }
+
+    private void RecordHistory(Action record)
+    {
+        try
+        {
+            record();
+        }
+        catch (IOException exception)
+        {
+            paths.Write("History: " + exception.Message);
+        }
+    }
+
+    /// <summary>
+    /// Pages follow a new theme at once (sites with a dark version switch over); BrowseDesk's own window needs a
+    /// restart, since its styles build on the Fluent theme that is active when they load (as in the other desk tools).
+    /// </summary>
+    private void ChangeTheme(ThemePreference choice)
+    {
+        if (choice == settings.Theme)
+        {
+            return;
+        }
+
+        settings.Theme = choice;
+        SaveSettings();
+        if (tabs.FirstOrDefault()?.Core?.Profile is { } profile)
+        {
+            profile.PreferredColorScheme = ThemeService.ColorSchemeFor(choice);
+        }
+
+        if (ThemeService.Differs(choice)
+            && MessageBox.Show(this, "Restart BrowseDesk now to switch its window to the new theme? Your tabs come back.", "BrowseDesk",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+        {
+            restartAfterClose = true;
+            Close();
+        }
+    }
+
     private void SetFullScreen(bool fullScreen)
     {
         TabRow.Visibility = Toolbar.Visibility = fullScreen ? Visibility.Collapsed : Visibility.Visible;
+        FavoritesRow.Visibility = fullScreen || !settings.FavoritesBarVisible ? Visibility.Collapsed : Visibility.Visible;
         if (fullScreen)
         {
             stateBeforeFullScreen = WindowState;
@@ -448,6 +684,11 @@ public partial class MainWindow : Window
         settings.SelectedTab = Math.Max(0, Tabs.SelectedIndex);
         SaveSettings();
         await MiniStream.StopStreamingAsync();
+        if (restartAfterClose)
+        {
+            ThemeService.RestartAfterExit();
+        }
+
         Close();
     }
 }

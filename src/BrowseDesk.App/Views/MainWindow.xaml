@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:v="clr-namespace:BrowseDesk.App.Views"
         xmlns:s="clr-namespace:BrowseDesk.App.Services"
+        xmlns:c="clr-namespace:BrowseDesk.Core;assembly=BrowseDesk.Core"
         Title="BrowseDesk" Width="1320" Height="860" MinWidth="640" MinHeight="400"
         Background="{DynamicResource App.Background}">
     <Window.Resources>
@@ -58,6 +59,9 @@
             <Button x:Name="Home" Style="{StaticResource BarButton}" Click="OnHome" ToolTip="Home page">
                 <TextBlock Text="&#xE80F;" Style="{StaticResource Icon}" />
             </Button>
+            <Button x:Name="SettingsButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Margin="4,0,0,0" Click="OnSettings" ToolTip="Settings">
+                <TextBlock Text="&#xE712;" Style="{StaticResource Icon}" />
+            </Button>
             <ToggleButton x:Name="MiniStreamToggle" DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,4" Checked="OnMiniStreamToggled" Unchecked="OnMiniStreamToggled"
                           ToolTip="MiniStream: stream this tab to speakers (Ctrl+Shift+M)">
                 <StackPanel Orientation="Horizontal">
@@ -68,10 +72,49 @@
             <Button x:Name="ExtensionsButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Margin="4,0,0,0" Click="OnExtensions" ToolTip="Extensions">
                 <TextBlock Text="&#xEA86;" Style="{StaticResource Icon}" />
             </Button>
+            <Button x:Name="StarButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Margin="4,0,0,0" Click="OnStar" ToolTip="Add to favorites">
+                <TextBlock x:Name="StarGlyph" Text="&#xE734;" Style="{StaticResource Icon}" />
+            </Button>
             <TextBox x:Name="Address" VerticalContentAlignment="Center" Margin="4,0,0,0" KeyDown="OnAddressKeyDown"
                      GotKeyboardFocus="OnAddressFocused" PreviewMouseLeftButtonDown="OnAddressMouseDown"
                      AutomationProperties.Name="Address" />
         </DockPanel>
+
+        <Grid x:Name="FavoritesRow" DockPanel.Dock="Top" Margin="6,0,6,4">
+            <TextBlock x:Name="NoFavorites" Text="Click ☆ next to the address to put a page here." Foreground="{DynamicResource App.TextMuted}"
+                       FontSize="12" Margin="6,3" Visibility="Collapsed" />
+            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" s:ScrollWheel.WheelScrollsHorizontally="True">
+                <ItemsControl x:Name="FavoritesBar">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type c:Favorite}">
+                            <Button Style="{StaticResource BarButton}" Padding="8,2" MinHeight="26" Margin="0,0,2,0" Click="OnFavoriteClick"
+                                    MouseUp="OnFavoriteMouseUp" ToolTip="{Binding Url}">
+                                <Button.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Open in new tab" Click="OnFavoriteNewTab" />
+                                        <MenuItem Header="Rename…" Click="OnFavoriteRename" />
+                                        <MenuItem Header="Move left" Click="OnFavoriteMoveLeft" />
+                                        <MenuItem Header="Move right" Click="OnFavoriteMoveRight" />
+                                        <Separator />
+                                        <MenuItem Header="Remove" Click="OnFavoriteRemove" />
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource App.TextMuted}" />
+                                    <TextBlock Text="{Binding Title}" MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Grid>
 
         <Grid x:Name="Body">
             <Grid.ColumnDefinitions>

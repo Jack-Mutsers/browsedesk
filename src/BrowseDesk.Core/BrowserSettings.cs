@@ -2,6 +2,9 @@ using System.Text.Json;
 
 namespace BrowseDesk.Core;
 
+/// <summary>A page on the favorites bar.</summary>
+public sealed record Favorite(string Title, string Url);
+
 public enum ThemePreference
 {
     System,
@@ -30,6 +33,11 @@ public sealed class BrowserSettings
 
     /// <summary>The speakers ticked in the MiniStream panel.</summary>
     public List<string> SelectedSpeakers { get; set; } = [];
+
+    /// <summary>The favorites bar, in its order.</summary>
+    public List<Favorite> Favorites { get; set; } = [];
+
+    public bool FavoritesBarVisible { get; set; } = true;
 
     /// <summary>uBlock Origin Lite was installed (or deliberately removed: then it is not installed again).</summary>
     public bool UBlockLiteHandled { get; set; }
