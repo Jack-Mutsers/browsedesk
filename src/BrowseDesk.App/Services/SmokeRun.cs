@@ -67,6 +67,16 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["capturedSamples"] = samples.Count;
             result["captureRmsWhileMuted"] = Math.Round(rms, 4);
 
+            // The page's own volume (YouTube's slider and loudness normalisation) must not make the stream softer.
+            await tab.Core.ExecuteScriptAsync("document.getElementById('tone').volume = 0.25");
+            samples.Clear();
+            await capture.StartAsync();
+            await Task.Delay(2000);
+            await capture.StopAsync();
+            var quietRms = samples.Count == 0 ? 0 : Math.Sqrt(samples.Average(sample => (double)sample * sample)) / short.MaxValue;
+            result["captureRmsAtPageVolume25"] = Math.Round(quietRms, 4);
+            var keepsLevel = quietRms > rms * 0.8;
+
             var profile = tab.Core.Profile;
             var test = await window.Extensions.AddFromPathAsync(profile, WriteTestExtension());
             result["testExtension"] = test.Name;
@@ -88,7 +98,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             historyWindow.Close();
             result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test");
         }
