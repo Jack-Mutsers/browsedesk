@@ -72,6 +72,33 @@ public sealed class BrowserTab : INotifyPropertyChanged
 
     public void Navigate(string address) => Core.Navigate(address);
 
+    /// <summary>
+    /// "Keep YouTube playing": answers YouTube's "Video paused. Continue watching?" (Assets/youtube-keep-playing.js) on
+    /// every page from now on, and on the open page at once. Off: new pages don't get it and the open page stops.
+    /// </summary>
+    public async Task SetKeepYouTubePlayingAsync(bool keepPlaying)
+    {
+        if (keepPlaying && keepPlayingScriptId is null)
+        {
+            keepPlayingScriptId = await Core.AddScriptToExecuteOnDocumentCreatedAsync(KeepPlayingScript.Value);
+            await Core.ExecuteScriptAsync("window.__browseDeskKeepPlayingOff = false;\n" + KeepPlayingScript.Value);
+        }
+        else if (!keepPlaying && keepPlayingScriptId is not null)
+        {
+            Core.RemoveScriptToExecuteOnDocumentCreated(keepPlayingScriptId);
+            keepPlayingScriptId = null;
+            await Core.ExecuteScriptAsync("window.__browseDeskKeepPlayingOff = true;");
+        }
+    }
+
+    private static readonly Lazy<string> KeepPlayingScript = new(() =>
+    {
+        using var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("youtube-keep-playing.js")!;
+        return new System.IO.StreamReader(stream).ReadToEnd();
+    });
+
+    private string? keepPlayingScriptId;
+
     private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
         if (!EqualityComparer<T>.Default.Equals(field, value))

@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\tab-capture.js" LogicalName="tab-capture.js" />
+    <EmbeddedResource Include="Assets\youtube-keep-playing.js" LogicalName="youtube-keep-playing.js" />
     <Resource Include="Assets\browsedesk.ico" />
   </ItemGroup>
 

@@ -138,6 +138,7 @@ public partial class MainWindow : Window
         tabs.Add(tab);
         await tab.InitializeAsync(environment!);
         tab.Core.Profile.PreferredColorScheme = ThemeService.ColorSchemeFor(settings.Theme);
+        await tab.SetKeepYouTubePlayingAsync(settings.KeepYouTubePlaying);
 
         tab.Core.NewWindowRequested += OnNewWindowRequested;
         tab.Core.ContainsFullScreenElementChanged += (_, _) => SetFullScreen(tab.Core.ContainsFullScreenElement);
@@ -458,6 +459,15 @@ public partial class MainWindow : Window
         };
         mixes.Click += (_, _) => SetBlockYouTubeMixes(mixes.IsChecked);
         menu.Items.Add(mixes);
+        var keepPlaying = new MenuItem
+        {
+            Header = "Keep YouTube playing",
+            ToolTip = "Answers YouTube's \"Video paused. Continue watching?\" so the video plays on without you at the PC",
+            IsCheckable = true,
+            IsChecked = settings.KeepYouTubePlaying,
+        };
+        keepPlaying.Click += async (_, _) => await SetKeepYouTubePlayingAsync(keepPlaying.IsChecked);
+        menu.Items.Add(keepPlaying);
         menu.IsOpen = true;
     }
 
@@ -503,6 +513,16 @@ public partial class MainWindow : Window
         }
 
         SaveSettings();
+    }
+
+    private async Task SetKeepYouTubePlayingAsync(bool keepPlaying)
+    {
+        settings.KeepYouTubePlaying = keepPlaying;
+        SaveSettings();
+        foreach (var tab in tabs.ToList())
+        {
+            await tab.SetKeepYouTubePlayingAsync(keepPlaying);
+        }
     }
 
     private void ToggleFavoritesBar()

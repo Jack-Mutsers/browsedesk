@@ -114,6 +114,24 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["mixInPageOpenedAs"] = tab.Core.Source;
             var blocksMixes = (string)result["mixLinkOpenedAs"]! == "https://www.youtube.com/watch.html?v=abc"
                 && (string)result["mixInPageOpenedAs"]! == "https://www.youtube.com/watch.html?v=def";
+
+            // "Keep YouTube playing" (on by default): the "Continue watching?" dialog (one button, over a paused video) is
+            // answered; a real question with Cancel is left alone.
+            File.WriteAllText(Path.Combine(youtube, "still.html"), """
+                <!doctype html><title>Fake YouTube still watching</title>
+                <style>yt-confirm-dialog-renderer, div { display: block; }</style>
+                <video class="html5-main-video" muted></video>
+                <yt-confirm-dialog-renderer id="still"><p>Video paused. Continue watching?</p>
+                  <div id="confirm-button"><button onclick="window.answered = true">Yes</button></div></yt-confirm-dialog-renderer>
+                <yt-confirm-dialog-renderer id="remove"><p>Remove from playlist?</p>
+                  <div id="cancel-button"><button>Cancel</button></div>
+                  <div id="confirm-button"><button onclick="window.wronglyAnswered = true">Remove</button></div></yt-confirm-dialog-renderer>
+                """);
+            tab.Navigate("https://www.youtube.com/still.html");
+            await Task.Delay(3000);
+            var keepPlaying = await tab.Core.ExecuteScriptAsync("JSON.stringify({ answered: window.answered === true, wronglyAnswered: window.wronglyAnswered === true, lactFresh: Date.now() - (window._lact ?? 0) < 10000 })");
+            result["keepYouTubePlaying"] = keepPlaying;
+            var answersStillWatching = keepPlaying.Contains("\\\"answered\\\":true") && keepPlaying.Contains("\\\"wronglyAnswered\\\":false") && keepPlaying.Contains("\\\"lactFresh\\\":true");
             tab.Core.ClearVirtualHostNameToFolderMapping("www.youtube.com");
 
             var profile = tab.Core.Profile;
@@ -138,7 +156,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
             result["windowIcon"] = window.Icon is BitmapSource icon ? $"{icon.PixelWidth} px" : null;
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && blocksMixes
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && blocksMixes && answersStillWatching
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }

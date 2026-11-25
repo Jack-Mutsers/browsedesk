@@ -42,6 +42,9 @@ public sealed class BrowserSettings
     /// <summary>Open YouTube links without start_radio and the automatic Mix playlist (see <see cref="YouTubeMix"/>).</summary>
     public bool BlockYouTubeMixes { get; set; } = true;
 
+    /// <summary>Answer YouTube's "Video paused. Continue watching?" so a stream to the speakers keeps playing.</summary>
+    public bool KeepYouTubePlaying { get; set; } = true;
+
     /// <summary>uBlock Origin Lite was installed (or deliberately removed: then it is not installed again).</summary>
     public bool UBlockLiteHandled { get; set; }
 
