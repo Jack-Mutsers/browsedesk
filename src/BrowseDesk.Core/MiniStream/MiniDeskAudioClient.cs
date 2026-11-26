@@ -67,6 +67,10 @@ public sealed class MiniDeskAudioClient(HttpClient http)
     public Task<HelperStream> StartIngestAsync(string name, string? artist, int sampleRate, int channels, CancellationToken cancellationToken = default) =>
         SendAsync<HelperStream>(HttpMethod.Post, "/ingest", new { name, artist, sampleRate, channels }, cancellationToken);
 
+    /// <summary>A direct stream: the speakers play <paramref name="url"/> themselves (a station that can't be captured).</summary>
+    public Task<HelperStream> StartDirectAsync(string url, string name, string? artist, CancellationToken cancellationToken = default) =>
+        SendAsync<HelperStream>(HttpMethod.Post, "/streams/url", new { url, name, artist }, cancellationToken);
+
     public async Task<IReadOnlyList<CastResult>> CastAsync(string streamId, IEnumerable<string> speakerIds, CancellationToken cancellationToken = default) =>
         (await SendAsync<CastResponse>(HttpMethod.Post, $"/streams/{Uri.EscapeDataString(streamId)}/cast", new { speakerIds = speakerIds.ToArray() }, cancellationToken)).Results;
 

@@ -5,7 +5,8 @@ using Microsoft.Web.WebView2.Core;
 
 namespace BrowseDesk.App.Services;
 
-public sealed record CaptureInfo(int SampleRate, int Channels, string Title, string? Artist);
+/// <summary>What a capture start gives: the PCM format, or (<see cref="DirectUrl"/>) the URL of a station the speakers play themselves.</summary>
+public sealed record CaptureInfo(int SampleRate, int Channels, string Title, string? Artist, string? DirectUrl = null);
 
 /// <summary>
 /// Captures the sound of a tab's main video or audio element through Assets/tab-capture.js. The script sends 16-bit
@@ -38,20 +39,32 @@ public sealed class TabCapture : IDisposable
 
     public event Action<string, string?>? NowPlaying;
 
+    /// <summary>
+    /// For a direct stream (<see cref="CaptureInfo.DirectUrl"/>): the page plays another station, or paused or played:
+    /// URL, paused, title, artist.
+    /// </summary>
+    public event Action<string, bool, string, string?>? Direct;
+
     /// <summary>The capture could not start again after the page changed.</summary>
     public event Action<string>? Failed;
 
     public async Task<CaptureInfo> StartAsync()
     {
-        var info = await CallAsync("start");
+        var info = ToInfo(await CallAsync("start"));
         active = true;
 
-        return new CaptureInfo(
-            info.GetProperty("sampleRate").GetInt32(),
-            info.GetProperty("channels").GetInt32(),
-            info.GetProperty("title").GetString() ?? "Browser tab",
-            info.TryGetProperty("artist", out var artist) && artist.ValueKind == JsonValueKind.String ? artist.GetString() : null);
+        return info;
     }
+
+    private static CaptureInfo ToInfo(JsonElement info) => new(
+        info.GetProperty("sampleRate").GetInt32(),
+        info.GetProperty("channels").GetInt32(),
+        info.GetProperty("title").GetString() is { Length: > 0 } title ? title : "Browser tab",
+        StringOrNull(info, "artist"),
+        StringOrNull(info, "direct"));
+
+    private static string? StringOrNull(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     public async Task<bool> TogglePauseAsync() => (await CallAsync("togglePause")).GetBoolean();
 
@@ -125,6 +138,13 @@ public sealed class TabCapture : IDisposable
                     message.GetProperty("title").GetString() ?? string.Empty,
                     message.TryGetProperty("artist", out var artist) && artist.ValueKind == JsonValueKind.String ? artist.GetString() : null);
                 break;
+            case "direct" when active && StringOrNull(message, "url") is { } url:
+                Direct?.Invoke(
+                    url,
+                    message.TryGetProperty("paused", out var paused) && paused.ValueKind == JsonValueKind.True,
+                    StringOrNull(message, "title") ?? "Browser tab",
+                    StringOrNull(message, "artist"));
+                break;
             case "result" when message.TryGetProperty("id", out var id) && calls.TryGetValue(id.GetInt32(), out var call):
                 if (message.TryGetProperty("error", out var error))
                 {
@@ -148,7 +168,11 @@ public sealed class TabCapture : IDisposable
 
         try
         {
-            await CallAsync("restart");
+            // A new page with a station that can't be captured: it goes to the speakers directly.
+            if (ToInfo(await CallAsync("restart")) is { DirectUrl: { } url } info)
+            {
+                Direct?.Invoke(url, false, info.Title, info.Artist);
+            }
         }
         catch (InvalidOperationException exception)
         {

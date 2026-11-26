@@ -91,7 +91,12 @@
         state.element?.removeEventListener('loadeddata', state.onLoaded);
         state.element = element;
         state.sourceUrl = element?.currentSrc ?? '';
-        state.stream = element ? captureOf(element) : null;
+        try {
+            state.stream = element ? captureOf(element) : null;
+        } catch {
+            // The element switched to a source on another server that can't be captured: silence until the next change.
+            state.stream = null;
+        }
         state.recapturedAt = performance.now();
         element?.addEventListener('loadeddata', state.onLoaded);
         if (state.stream) {
@@ -137,6 +142,10 @@
         current = null;
         clearInterval(state.followCheck);
         clearInterval(state.playingCheck);
+        if (state.direct) {
+            return true;
+        }
+
         state.element?.removeEventListener('loadeddata', state.onLoaded);
         state.processor.onaudioprocess = null;
         try { state.source?.disconnect(); } catch {}
@@ -146,12 +155,60 @@
         return true;
     }
 
+    function isWebAddress(url) {
+        return /^https?:\/\//i.test(url ?? '');
+    }
+
+    /**
+     * A player that plays a station straight from another server (no CORS) can't be captured. Then the speakers play
+     * that URL themselves: BrowseDesk is told the URL, and later its changes (another station) and pause or play.
+     */
+    function startDirect(element) {
+        const state = { direct: true, element, url: element.currentSrc, paused: element.paused, lastPlaying: '' };
+        current = state;
+        state.followCheck = setInterval(() => {
+            const media = mainMediaElement() ?? state.element;
+            if (current !== state || !media) {
+                return;
+            }
+
+            state.element = media;
+            const url = isWebAddress(media.currentSrc) ? media.currentSrc : state.url;
+            if (url !== state.url || media.paused !== state.paused) {
+                state.url = url;
+                state.paused = media.paused;
+                post({ type: 'direct', url, paused: media.paused, ...nowPlaying() });
+            }
+        }, 500);
+        state.playingCheck = setInterval(() => {
+            const playing = nowPlaying();
+            const key = JSON.stringify(playing);
+            if (current === state && key !== state.lastPlaying) {
+                state.lastPlaying = key;
+                post({ type: 'nowPlaying', ...playing });
+            }
+        }, 2000);
+
+        return { direct: state.url, sampleRate: 0, channels: 2, ...nowPlaying() };
+    }
+
     /** Starts capturing; with waitForMedia (after a page load) a page without media yet is fine: it is picked up when it appears. */
     async function start(waitForMedia) {
         stop();
         const element = mainMediaElement();
         if (!element && !waitForMedia) {
             throw new Error('There is no video or audio in this tab.');
+        }
+
+        if (element) {
+            try {
+                stopStream(captureOf(element));
+            } catch (error) {
+                if (/cross-origin/i.test(String(error?.message)) && isWebAddress(element.currentSrc)) {
+                    return startDirect(element);
+                }
+                throw error;
+            }
         }
 
         const context = new AudioContext();
@@ -213,6 +270,7 @@
                 hasMedia: element !== null,
                 paused: element ? element.paused : null,
                 capturing: liveAudioTrack(current?.stream) !== null,
+                direct: current?.direct === true ? current.url : null,
             };
         },
     };

@@ -100,6 +100,36 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["captureRmsAfterNewElement"] = Math.Round(afterNewElement, 4);
             var followsChanges = afterNewSource > 0.05 && afterNewElement > 0.05;
 
+            // A radio site: the player plays a station from another server without CORS, which can't be captured. The
+            // capture hands over the URL instead (the speakers play it themselves) and reports pause and a new station.
+            // A virtual host counts as same-origin for capture, so the "radio server" answers from here, without CORS.
+            tab.Core.AddWebResourceRequestedFilter("https://other.test/*", CoreWebView2WebResourceContext.Media);
+            tab.Core.WebResourceRequested += (_, e) =>
+            {
+                if (e.Request.Uri.StartsWith("https://other.test/", StringComparison.Ordinal))
+                {
+                    var file = Path.Combine(site, Path.GetFileName(new Uri(e.Request.Uri).AbsolutePath));
+                    e.Response = tab.Core.Environment.CreateWebResourceResponse(new MemoryStream(File.ReadAllBytes(file)), 200, "OK", "Content-Type: audio/wav");
+                }
+            };
+            loaded = new TaskCompletionSource<bool>();
+            tab.Navigate("https://smoke.test/radio.html");
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await Task.Delay(1500);
+            var directEvents = new List<string>();
+            capture.Direct += (url, paused, _, _) => directEvents.Add($"{url} {(paused ? "paused" : "playing")}");
+            var radio = await capture.StartAsync();
+            result["radioDirectUrl"] = radio.DirectUrl;
+            await tab.Core.ExecuteScriptAsync("document.getElementById('radio').pause()");
+            await Task.Delay(1500);
+            await tab.Core.ExecuteScriptAsync("(() => { const r = document.getElementById('radio'); r.src = 'https://other.test/tone2.wav'; r.play(); })()");
+            await Task.Delay(2000);
+            await capture.StopAsync();
+            result["radioEvents"] = directEvents.ToArray();
+            var playsRadioDirect = radio.DirectUrl == "https://other.test/tone.wav"
+                && directEvents.Contains("https://other.test/tone.wav paused")
+                && directEvents.Contains("https://other.test/tone2.wav playing");
+
             // "Block YouTube Mixes" (on by default): a Mix link opens without it, also when YouTube moves on inside the
             // page. A local page plays the part of www.youtube.com; nothing goes to the real YouTube.
             var youtube = Path.Combine(folder, "youtube");
@@ -156,7 +186,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
             result["windowIcon"] = window.Icon is BitmapSource icon ? $"{icon.PixelWidth} px" : null;
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && blocksMixes && answersStillWatching
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && blocksMixes && answersStillWatching
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
@@ -193,6 +223,13 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             <h1>BrowseDesk smoke test</h1>
             <audio id="tone" src="tone.wav" loop autoplay controls></audio>
             <script>document.getElementById('tone').play();</script>
+            """);
+        File.WriteAllText(Path.Combine(site, "radio.html"), """
+            <!doctype html>
+            <title>BrowseDesk smoke radio</title>
+            <h1>Radio</h1>
+            <audio id="radio" src="https://other.test/tone.wav" loop autoplay controls></audio>
+            <script>document.getElementById('radio').play();</script>
             """);
 
         return site;

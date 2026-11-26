@@ -127,7 +127,8 @@ public partial class MiniStreamPanel : UserControl
             await Task.WhenAll(speakers.Select(RefreshSpeakerAsync));
 
             // MiniDesk Audio ends a tab stream when its last speaker disconnects (also from MiniDesk's page).
-            if (streamer is not null && streams.All(stream => stream.Id != streamer.Stream.Id))
+            // (A paused direct stream has no stream in MiniDesk Audio: it starts again when the page plays.)
+            if (streamer?.Stream is { } running && streams.All(stream => stream.Id != running.Id))
             {
                 await StopStreamingAsync();
                 Say("The stream has ended. The tab plays on this PC again.", false);
@@ -144,7 +145,7 @@ public partial class MiniStreamPanel : UserControl
 
     private async Task RefreshSpeakerAsync(SpeakerItem item)
     {
-        var ours = streamer is null ? null : streams.FirstOrDefault(stream => stream.Id == streamer.Stream.Id);
+        var ours = streamer?.Stream is { } running ? streams.FirstOrDefault(stream => stream.Id == running.Id) : null;
         try
         {
             var status = await client.SpeakerStatusAsync(item.Id);
@@ -269,7 +270,9 @@ public partial class MiniStreamPanel : UserControl
             string Names(IEnumerable<string> ids) => string.Join(", ", ids.Select(id => speakers.FirstOrDefault(item => item.Id == id)?.Name ?? id));
 
             Say(failed.Count == 0
-                ? $"Streaming to {Names(results.Select(result => result.Id))}.{(settings.OnlyOnSpeakers ? " The tab is silent on this PC." : string.Empty)}"
+                ? $"Streaming to {Names(results.Select(result => result.Id))}."
+                    + (streamer.IsDirect ? " This station can't be captured, so the speakers play it directly (a few seconds apart from this PC)." : string.Empty)
+                    + (settings.OnlyOnSpeakers ? " The tab is silent on this PC." : string.Empty)
                 : $"Could not connect {Names(failed.Select(result => result.Id))}: {failed[0].Message}", failed.Count > 0);
         }
         catch (Exception exception) when (exception is MiniDeskAudioException or InvalidOperationException or System.Net.WebSockets.WebSocketException)
@@ -324,6 +327,7 @@ public partial class MiniStreamPanel : UserControl
 
         try
         {
+            streamer?.Forget(item.Id);
             await client.StopSpeakerAsync(item.Id);
             Say($"{item.Name} disconnected.", false);
         }
