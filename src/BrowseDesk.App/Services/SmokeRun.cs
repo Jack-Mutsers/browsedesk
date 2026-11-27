@@ -126,7 +126,21 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             await Task.Delay(2000);
             await capture.StopAsync();
             result["radioEvents"] = directEvents.ToArray();
-            var playsRadioDirect = radio.DirectUrl == "https://other.test/tone.wav"
+            // A player that is never put in the page (SomaFM: document.createElement('audio') + hls.js): the media
+            // tracker remembers it, so it is captured like any other.
+            loaded = new TaskCompletionSource<bool>();
+            tab.Navigate("https://smoke.test/hidden.html");
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await Task.Delay(1500);
+            samples.Clear();
+            await capture.StartAsync();
+            await Task.Delay(2500);
+            await capture.StopAsync();
+            var hiddenRms = TailRms(samples);
+            result["captureRmsHiddenPlayer"] = Math.Round(hiddenRms, 4);
+            var findsHiddenPlayer = hiddenRms > 0.05;
+
+            var playsRadioDirect = findsHiddenPlayer &&radio.DirectUrl == "https://other.test/tone.wav"
                 && directEvents.Contains("https://other.test/tone.wav paused")
                 && directEvents.Contains("https://other.test/tone2.wav playing");
 
@@ -230,6 +244,17 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             <h1>Radio</h1>
             <audio id="radio" src="https://other.test/tone.wav" loop autoplay controls></audio>
             <script>document.getElementById('radio').play();</script>
+            """);
+        File.WriteAllText(Path.Combine(site, "hidden.html"), """
+            <!doctype html>
+            <title>BrowseDesk smoke hidden player</title>
+            <h1>A player outside the page</h1>
+            <script>
+                const player = document.createElement('audio');
+                player.src = 'tone.wav';
+                player.loop = true;
+                player.play();
+            </script>
             """);
 
         return site;

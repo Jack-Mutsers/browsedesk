@@ -17,8 +17,22 @@
         window.chrome.webview.postMessage(message);
     }
 
+    function noMedia() {
+        // A page opened before BrowseDesk had the media tracker can hide its player; after a reload it is found.
+        return new Error(window.__browseDeskMedia
+            ? 'There is no video or audio in this tab. Start playing first, then connect.'
+            : 'No video or audio found in this tab. Reload the page, start playing, then connect.');
+    }
+
+    /** The media in the page, plus players that were never put in it (remembered by media-tracker.js). */
+    function mediaElements() {
+        const inPage = [...document.querySelectorAll('video, audio')];
+        const hidden = (window.__browseDeskMedia?.() ?? []).filter((element) => !inPage.includes(element));
+        return [...inPage, ...hidden];
+    }
+
     function mainMediaElement() {
-        const elements = [...document.querySelectorAll('video, audio')];
+        const elements = mediaElements();
         const playing = elements.filter((element) => !element.paused && !element.ended);
         const area = (element) => element.getBoundingClientRect().width * element.getBoundingClientRect().height;
 
@@ -197,7 +211,7 @@
         stop();
         const element = mainMediaElement();
         if (!element && !waitForMedia) {
-            throw new Error('There is no video or audio in this tab.');
+            throw noMedia();
         }
 
         if (element) {
@@ -252,7 +266,7 @@
         async togglePause() {
             const element = current?.element ?? mainMediaElement();
             if (!element) {
-                throw new Error('There is no video or audio in this tab.');
+                throw noMedia();
             }
 
             if (element.paused) {

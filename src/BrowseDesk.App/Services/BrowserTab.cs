@@ -46,6 +46,9 @@ public sealed class BrowserTab : INotifyPropertyChanged
         await View.EnsureCoreWebView2Async(environment);
         Core.Settings.IsStatusBarEnabled = true;
 
+        // Lets MiniStream find players that are never put in the page (Assets/media-tracker.js).
+        await Core.AddScriptToExecuteOnDocumentCreatedAsync(MediaTrackerScript.Value);
+
         Core.DocumentTitleChanged += (_, _) => Title = string.IsNullOrWhiteSpace(Core.DocumentTitle) ? Core.Source : Core.DocumentTitle;
         Core.SourceChanged += (_, _) =>
         {
@@ -91,11 +94,15 @@ public sealed class BrowserTab : INotifyPropertyChanged
         }
     }
 
-    private static readonly Lazy<string> KeepPlayingScript = new(() =>
+    private static readonly Lazy<string> KeepPlayingScript = new(() => ReadAsset("youtube-keep-playing.js"));
+
+    private static readonly Lazy<string> MediaTrackerScript = new(() => ReadAsset("media-tracker.js"));
+
+    private static string ReadAsset(string name)
     {
-        using var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("youtube-keep-playing.js")!;
+        using var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(name)!;
         return new System.IO.StreamReader(stream).ReadToEnd();
-    });
+    }
 
     private string? keepPlayingScriptId;
 
