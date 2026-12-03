@@ -51,6 +51,9 @@ public sealed class BrowserSettings
     /// <summary>Each app's outputs, by app (see <see cref="OutputsFor"/>).</summary>
     public Dictionary<string, BrowseDesk.Core.Outputs.AppOutputs> Outputs { get; set; } = [];
 
+    /// <summary>The type of output shown in the Outputs panel's dropdown ("google" or "this-pc").</summary>
+    public string OutputsView { get; set; } = "google";
+
     /// <summary>The radio stations kept as favourites, in their order.</summary>
     public List<Radio.RadioStation> RadioFavorites { get; set; } = [];
 

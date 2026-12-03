@@ -21,6 +21,8 @@ public partial class OutputsPanel : UserControl
 {
     private readonly ObservableCollection<SpeakerItem> speakers = [];
     private readonly ObservableCollection<LocalChoice> localChoices = [];
+    private readonly OutputTypeItem googleType = new(OutputTypeItem.Google, "Google speakers");
+    private readonly OutputTypeItem thisPcType = new(OutputTypeItem.ThisPc, "On this PC");
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private MiniDeskAudioClient client = MiniDeskAudioClient.Create();
     private BrowserSettings settings = new();
@@ -38,7 +40,49 @@ public partial class OutputsPanel : UserControl
         InitializeComponent();
         Speakers.ItemsSource = speakers;
         LocalChoices.ItemsSource = localChoices;
+        OutputType.ItemsSource = new[] { googleType, thisPcType };
         refreshTimer.Tick += async (_, _) => await RefreshAsync();
+    }
+
+    /// <summary>Shows one type of output (also from the smoke run); the choice is kept for the next start.</summary>
+    internal void ShowOutputType(string key)
+    {
+        var type = key == OutputTypeItem.ThisPc ? thisPcType : googleType;
+        if (OutputType.SelectedItem != type)
+        {
+            OutputType.SelectedItem = type;
+            return;
+        }
+
+        GoogleSection.Visibility = type == googleType ? Visibility.Visible : Visibility.Collapsed;
+        LocalSection.Visibility = type == thisPcType ? Visibility.Visible : Visibility.Collapsed;
+        Scan.Visibility = GoogleSection.Visibility;
+        if (settings.OutputsView != type.Key)
+        {
+            settings.OutputsView = type.Key;
+            save();
+        }
+    }
+
+    private void OnOutputTypeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (OutputType.SelectedItem is OutputTypeItem type)
+        {
+            ShowOutputType(type.Key);
+        }
+    }
+
+    /// <summary>What each type has chosen, shown in the dropdown: "2 ticked", "Silent here".</summary>
+    private void ShowSummaries()
+    {
+        var ticked = speakers.Where(item => item.IsSelected).Select(item => item.Name).ToList();
+        googleType.Summary = ticked.Count switch
+        {
+            0 => speakers.Count == 0 ? "No speakers found yet" : "None ticked",
+            1 or 2 => string.Join(", ", ticked),
+            _ => $"{ticked.Count} speakers ticked",
+        };
+        thisPcType.Summary = localChoices.FirstOrDefault(choice => choice.IsChecked)?.Label ?? string.Empty;
     }
 
     /// <summary>The app whose outputs are shown.</summary>
@@ -57,6 +101,7 @@ public partial class OutputsPanel : UserControl
         }
 
         ShowApp(settings.SelectedApp);
+        ShowOutputType(settings.OutputsView);
         if (connect)
         {
             _ = StartAsync();
@@ -302,6 +347,7 @@ public partial class OutputsPanel : UserControl
 
     private void UpdateButtons()
     {
+        ShowSummaries();
         var chosen = source is null ? null : settings.OutputsFor(source.App);
         Scan.IsEnabled = helperUp;
         Connect.IsEnabled = helperUp && source is { CanConnect: true } && chosen is not null

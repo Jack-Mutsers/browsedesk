@@ -48,12 +48,25 @@
             <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,10,0,0" MinHeight="18" />
         </StackPanel>
 
+        <!-- One type of output at a time: the dropdown switches between them; each entry says what is chosen there. -->
+        <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,14,0,8">
+            <Button x:Name="Scan" Content="Scan" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="10,2" Click="OnScan"
+                    ToolTip="Search the network for Google speakers" />
+            <ComboBox x:Name="OutputType" SelectionChanged="OnOutputTypeChanged" AutomationProperties.Name="Output type">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate DataType="{x:Type v:OutputTypeItem}">
+                        <StackPanel Margin="0,1">
+                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" Style="{StaticResource FitText}" />
+                            <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource App.TextMuted}" Style="{StaticResource FitText}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </DockPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
-                <DockPanel Margin="0,14,0,4">
-                    <TextBlock Text="GOOGLE SPEAKERS" Style="{StaticResource SectionLabel}" />
-                    <Button x:Name="Scan" Content="Scan" DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="10,2" Click="OnScan" />
-                </DockPanel>
+            <Grid>
+            <StackPanel x:Name="GoogleSection">
                 <TextBlock x:Name="NoSpeakers" Text="No speakers yet. Click Scan to search your network." TextWrapping="Wrap"
                            Foreground="{DynamicResource App.TextMuted}" Visibility="Collapsed" />
                 <ItemsControl x:Name="Speakers">
@@ -93,8 +106,11 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+            </StackPanel>
 
-                <TextBlock Text="ON THIS PC" Style="{StaticResource SectionLabel}" Margin="0,16,0,4" />
+            <StackPanel x:Name="LocalSection" Visibility="Collapsed">
+                <TextBlock Text="Where it sounds on this PC, besides the speakers." TextWrapping="Wrap" FontSize="12"
+                           Foreground="{DynamicResource App.TextMuted}" Margin="0,0,0,6" />
                 <ItemsControl x:Name="LocalChoices">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="{x:Type v:LocalChoice}">
@@ -110,6 +126,8 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+            </Grid>
         </ScrollViewer>
+        </DockPanel>
     </DockPanel>
 </UserControl>

@@ -232,6 +232,13 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         result["radioAppShown"] = window.RadioView.IsVisible && !window.TabRow.IsVisible && !window.BrowserHost.IsVisible;
         result["radioOutputChoices"] = window.Outputs.LocalChoices.Items.Cast<LocalChoice>().Select(choice => choice.Id).ToArray();
 
+        // The Outputs panel shows one type of output at a time, picked in its dropdown.
+        var googleFirst = window.Outputs.GoogleSection.IsVisible && !window.Outputs.LocalSection.IsVisible && window.Outputs.Scan.IsVisible;
+        window.Outputs.ShowOutputType(OutputTypeItem.ThisPc);
+        await Task.Delay(300);
+        result["outputTypeSwitches"] = googleFirst && window.Outputs.LocalSection.IsVisible && !window.Outputs.GoogleSection.IsVisible
+            && !window.Outputs.Scan.IsVisible && ((OutputTypeItem)window.Outputs.OutputType.SelectedItem).Key == OutputTypeItem.ThisPc;
+
         await window.RadioView.PlayAsync(new RadioStation("Smoke FM", station.Url, "NL", "test", "MP3", 128));
         for (var i = 0; i < 100 && !(window.Radio.IsPlaying && window.Radio.Song is not null); i++)
         {
@@ -275,7 +282,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         window.SelectApp(AudioApps.Web);
         window.Radio.Stop();
 
-        return (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]!
+        window.Outputs.ShowOutputType(OutputTypeItem.Google);
+
+        return (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]! && (bool)result["outputTypeSwitches"]!
             && ((string[])result["radioOutputChoices"]!).SequenceEqual([LocalTarget.Silent, LocalTarget.ThisPc])
             && ((string[])result["spotifyOutputChoices"]!).SequenceEqual([LocalTarget.ThisPc])
             && window.Radio.Tab?.Core.IsMuted == true
