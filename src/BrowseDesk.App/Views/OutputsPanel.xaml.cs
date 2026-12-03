@@ -58,6 +58,7 @@ public partial class OutputsPanel : UserControl
         GoogleSection.Visibility = type == googleType ? Visibility.Visible : Visibility.Collapsed;
         LocalSection.Visibility = type == thisPcType ? Visibility.Visible : Visibility.Collapsed;
         Scan.Visibility = GoogleSection.Visibility;
+        NetworkButtons.Visibility = GoogleSection.Visibility;
         if (settings.OutputsView != type.Key)
         {
             settings.OutputsView = type.Key;
@@ -460,22 +461,43 @@ public partial class OutputsPanel : UserControl
         chosen.Local = choice.Id;
         Remember(source);
         UpdateButtons();
-        if (!source.IsConnected)
-        {
-            return;
-        }
 
+        // There is no Connect button for this PC: an output of this PC is used at once, and This PC again ends a stream
+        // that only played here. Silent only matters next to speakers.
+        var current = source;
+        var onSpeakers = current.Stream?.Speakers is { Length: > 0 };
         try
         {
-            await source.SetLocalAsync(choice.Id);
+            if (!current.IsConnected)
+            {
+                if (LocalTarget.IsDevice(choice.Id) && helperUp && current.CanConnect)
+                {
+                    Say("Connecting…", false);
+                    await current.ConnectAsync([], choice.Id);
+                    Say($"{current.Name} plays on {choice.Label} now.", false);
+                    await RefreshAsync();
+                }
+
+                return;
+            }
+
+            if (choice.Id == LocalTarget.ThisPc && !onSpeakers)
+            {
+                await current.DisconnectAsync();
+                Say($"{current.Name} plays on this PC as usual again.", false);
+                await RefreshAsync();
+                return;
+            }
+
+            await current.SetLocalAsync(choice.Id);
             Say(choice.Id switch
             {
-                LocalTarget.Silent => $"{source.Name} is silent on this PC now.",
-                LocalTarget.ThisPc => $"{source.Name} plays on this PC as usual again.",
-                _ => $"{source.Name} plays on {choice.Label} now.",
+                LocalTarget.Silent => $"{current.Name} is silent on this PC now.",
+                LocalTarget.ThisPc => $"{current.Name} plays on this PC as usual again.",
+                _ => $"{current.Name} plays on {choice.Label} now.",
             }, false);
         }
-        catch (Exception exception) when (exception is MiniDeskAudioException or InvalidOperationException)
+        catch (Exception exception) when (exception is MiniDeskAudioException or InvalidOperationException or System.Net.WebSockets.WebSocketException)
         {
             Say(exception.Message, true);
         }
