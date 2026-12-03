@@ -189,9 +189,10 @@ public partial class MainWindow : Window
         tab.PropertyChanged -= OnTabChanged;
         tab.View.Dispose();
 
+        // The last tab closed: the app stays open with a new tab on the start page (the window's X closes the app).
         if (tabs.Count == 0)
         {
-            Close();
+            await NewTabAsync(settings.HomePage);
             return;
         }
 
