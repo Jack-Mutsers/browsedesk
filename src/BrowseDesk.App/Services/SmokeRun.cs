@@ -1,10 +1,13 @@
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BrowseDesk.App.Views;
 using BrowseDesk.Core;
+using BrowseDesk.Core.Outputs;
+using BrowseDesk.Core.Radio;
 using Microsoft.Web.WebView2.Core;
 
 namespace BrowseDesk.App.Services;
@@ -144,6 +147,11 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
                 && directEvents.Contains("https://other.test/tone.wav paused")
                 && directEvents.Contains("https://other.test/tone2.wav playing");
 
+            // The radio app: a station on a "radio server" of this PC (no CORS, like most stations, and with the song on
+            // air in ICY metadata) plays through BrowseDesk's proxy in the hidden player. So it can be captured (not
+            // direct), its song is known, and it keeps playing while the web browser is shown. The player is muted.
+            var radioApp = await CheckRadioAppAsync(result);
+
             // "Block YouTube Mixes" (on by default): a Mix link opens without it, also when YouTube moves on inside the
             // page. A local page plays the part of www.youtube.com; nothing goes to the real YouTube.
             var youtube = Path.Combine(folder, "youtube");
@@ -200,7 +208,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
             result["windowIcon"] = window.Icon is BitmapSource icon ? $"{icon.PixelWidth} px" : null;
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && blocksMixes && answersStillWatching
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
@@ -213,6 +221,145 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
         await File.WriteAllTextAsync(Path.Combine(folder, "result.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         Application.Current.Shutdown();
+    }
+
+    private async Task<bool> CheckRadioAppAsync(Dictionary<string, object?> result)
+    {
+        using var station = new SmokeStation(WriteToneBytes(440, seconds: 40), "Smoke Artist - Smoke Song");
+
+        window.SelectApp(AudioApps.Radio);
+        await Task.Delay(500);
+        result["radioAppShown"] = window.RadioView.IsVisible && !window.TabRow.IsVisible && !window.BrowserHost.IsVisible;
+        result["radioOutputChoices"] = window.Outputs.LocalChoices.Items.Cast<LocalChoice>().Select(choice => choice.Id).ToArray();
+
+        await window.RadioView.PlayAsync(new RadioStation("Smoke FM", station.Url, "NL", "test", "MP3", 128));
+        for (var i = 0; i < 100 && !(window.Radio.IsPlaying && window.Radio.Song is not null); i++)
+        {
+            await Task.Delay(100);
+        }
+
+        result["radioPlayerPlays"] = window.Radio.IsPlaying;
+        result["radioSong"] = window.Radio.Song;
+        result["radioPlayerMuted"] = window.Radio.Tab?.Core.IsMuted;
+        result["radioPlayerVisibility"] = await window.Radio.Tab!.Core.ExecuteScriptAsync("document.visibilityState");
+        SaveImage((FrameworkElement)window.Content, window, "radio.png");
+
+        var samples = new List<short>();
+        using var capture = new TabCapture(window.Radio.Tab!.Core);
+        capture.Pcm += pcm =>
+        {
+            for (var i = 0; i + 1 < pcm.Length; i += 2)
+            {
+                samples.Add(BitConverter.ToInt16(pcm, i));
+            }
+        };
+        var info = await capture.StartAsync();
+        await Task.Delay(2000);
+        var radioRms = TailRms(samples);
+
+        // Back to the web browser: the radio plays on in its hidden player.
+        window.SelectApp(AudioApps.Web);
+        await Task.Delay(2500);
+        var radioRmsBehindWeb = TailRms(samples);
+        await capture.StopAsync();
+        result["radioAppCaptured"] = info.DirectUrl is null;
+        result["radioAppTitle"] = $"{info.Title} / {info.Artist}";
+        result["radioAppCaptureRms"] = Math.Round(radioRms, 4);
+        result["radioAppCaptureRmsBehindWeb"] = Math.Round(radioRmsBehindWeb, 4);
+        result["webShownAgain"] = window.TabRow.IsVisible && !window.RadioView.IsVisible;
+
+        window.SelectApp(AudioApps.Spotify);
+        await Task.Delay(500);
+        result["spotifyOutputChoices"] = window.Outputs.LocalChoices.Items.Cast<LocalChoice>().Select(choice => choice.Id).ToArray();
+        SaveImage((FrameworkElement)window.Content, window, "spotify.png");
+        window.SelectApp(AudioApps.Web);
+        window.Radio.Stop();
+
+        return (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]!
+            && ((string[])result["radioOutputChoices"]!).SequenceEqual([LocalTarget.Silent, LocalTarget.ThisPc])
+            && ((string[])result["spotifyOutputChoices"]!).SequenceEqual([LocalTarget.ThisPc])
+            && window.Radio.Tab?.Core.IsMuted == true
+            && (string?)result["radioPlayerVisibility"] == "\"visible\""
+            && info.DirectUrl is null && radioRms > 0.05 && radioRmsBehindWeb > 0.05
+            && (string?)result["radioSong"] == "Smoke Artist - Smoke Song";
+    }
+
+    /// <summary>
+    /// A radio server on 127.0.0.1 for the smoke run: one WAV "stream" without a CORS header (as most stations), with the
+    /// song on air every 8 KB in ICY metadata when the player asks for it.
+    /// </summary>
+    private sealed class SmokeStation : IDisposable
+    {
+        private const int MetaInterval = 8192;
+        private readonly System.Net.Sockets.TcpListener listener = new(System.Net.IPAddress.Loopback, 0);
+        private readonly byte[] audio;
+        private readonly byte[] metadata;
+
+        public SmokeStation(byte[] audio, string song)
+        {
+            this.audio = audio;
+            var text = System.Text.Encoding.UTF8.GetBytes($"StreamTitle='{song}';");
+            var blocks = (text.Length + 15) / 16;
+            metadata = new byte[1 + (blocks * 16)];
+            metadata[0] = (byte)blocks;
+            text.CopyTo(metadata, 1);
+
+            listener.Start();
+            Url = $"http://127.0.0.1:{((System.Net.IPEndPoint)listener.LocalEndpoint).Port}/live";
+            _ = ServeAsync();
+        }
+
+        public string Url { get; }
+
+        public void Dispose() => listener.Stop();
+
+        private async Task ServeAsync()
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync();
+                }
+                catch (Exception exception) when (exception is System.Net.Sockets.SocketException or ObjectDisposedException)
+                {
+                    return;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        try
+                        {
+                            var stream = client.GetStream();
+                            var request = new StringBuilder();
+                            var one = new byte[1];
+                            while (!request.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one) == 1)
+                            {
+                                request.Append((char)one[0]);
+                            }
+
+                            var icy = request.ToString().Contains("Icy-MetaData: 1", StringComparison.OrdinalIgnoreCase);
+                            var head = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nConnection: close\r\n" + (icy ? $"icy-metaint: {MetaInterval}\r\n" : string.Empty) + "\r\n";
+                            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(head));
+                            for (var offset = 0; offset < audio.Length; offset += MetaInterval)
+                            {
+                                await stream.WriteAsync(audio.AsMemory(offset, Math.Min(MetaInterval, audio.Length - offset)));
+                                if (icy)
+                                {
+                                    await stream.WriteAsync(metadata);
+                                }
+                            }
+                        }
+                        catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+                        {
+                        }
+                    }
+                });
+            }
+        }
     }
 
     /// <summary>RMS (0..1) of the last second of captured stereo 48 kHz samples.</summary>
@@ -260,12 +407,15 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         return site;
     }
 
-    private static void WriteTone(string path, int frequency)
+    private static void WriteTone(string path, int frequency) => File.WriteAllBytes(path, WriteToneBytes(frequency, seconds: 2));
+
+    private static byte[] WriteToneBytes(int frequency, int seconds)
     {
         const int rate = 48000;
-        using (var wav = new BinaryWriter(File.Create(path)))
+        var bytes = new MemoryStream();
+        using (var wav = new BinaryWriter(bytes))
         {
-            const int samples = rate * 2;
+            var samples = rate * seconds;
             wav.Write("RIFF"u8);
             wav.Write(36 + samples * 2);
             wav.Write("WAVEfmt "u8);
@@ -283,6 +433,8 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
                 wav.Write((short)(Math.Sin(2 * Math.PI * frequency * i / rate) * 12000));
             }
         }
+
+        return bytes.ToArray();
     }
 
     private string WriteTestExtension()

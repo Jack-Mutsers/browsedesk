@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using BrowseDesk.Core.MiniStream;
+using BrowseDesk.Core.Outputs;
 
 namespace BrowseDesk.App.Services;
 
@@ -55,7 +56,8 @@ public sealed class TabStreamer : IAsyncDisposable
     /// <summary>The speakers play the page's station themselves (it can't be captured).</summary>
     public bool IsDirect => ingest is null;
 
-    public static async Task<TabStreamer> StartAsync(BrowserTab tab, MiniDeskAudioClient client, bool onlyOnSpeakers)
+    /// <param name="silentHere">Mute the tab on this PC (the capture still gets its sound).</param>
+    public static async Task<TabStreamer> StartAsync(BrowserTab tab, MiniDeskAudioClient client, bool silentHere)
     {
         var capture = new TabCapture(tab.Core);
         try
@@ -75,7 +77,7 @@ public sealed class TabStreamer : IAsyncDisposable
                 streamer = new TabStreamer(tab, client, capture, ingest, stream, null);
             }
 
-            streamer.SetOnlyOnSpeakers(onlyOnSpeakers);
+            streamer.SetSilentHere(silentHere);
             tab.IsStreaming = true;
 
             return streamer;
@@ -99,7 +101,49 @@ public sealed class TabStreamer : IAsyncDisposable
     /// <summary>A speaker was disconnected by hand: a direct stream doesn't start it again on the next station.</summary>
     public void Forget(string speakerId) => castTo = [.. castTo.Where(id => id != speakerId)];
 
-    public void SetOnlyOnSpeakers(bool onlyOnSpeakers) => Tab.Core.IsMuted = onlyOnSpeakers || wasMuted;
+    public void SetSilentHere(bool silentHere) => Tab.Core.IsMuted = silentHere || wasMuted;
+
+    /// <summary>The output of this PC that MiniDesk Audio plays the stream on (a Bluetooth speaker), if any.</summary>
+    public string? LocalOutput { get; private set; }
+
+    /// <summary>
+    /// Where the tab sounds on this PC (<see cref="LocalTarget"/>): silent, here as usual, or on another output such as a
+    /// Bluetooth speaker. Then the tab is muted and MiniDesk Audio plays the stream on that output (it connects a
+    /// Bluetooth speaker first).
+    /// </summary>
+    public async Task SetLocalAsync(string local)
+    {
+        var device = LocalTarget.IsDevice(local) ? local : null;
+        if (device is not null && IsDirect)
+        {
+            SetSilentHere(false);
+            throw new InvalidOperationException("This station plays straight from its own server, so it can't be sent to another device of this PC; it plays here instead.");
+        }
+
+        SetSilentHere(local != LocalTarget.ThisPc);
+        if (device == LocalOutput || Stream is not { } stream)
+        {
+            return;
+        }
+
+        if (LocalOutput is { } previous)
+        {
+            LocalOutput = null;
+            try
+            {
+                await client.StopLocalAsync(stream.Id, previous);
+            }
+            catch (MiniDeskAudioException)
+            {
+            }
+        }
+
+        if (device is not null)
+        {
+            await client.PlayLocalAsync(stream.Id, device);
+            LocalOutput = device;
+        }
+    }
 
     public Task<bool> TogglePauseAsync() => capture.TogglePauseAsync();
 

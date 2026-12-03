@@ -1,0 +1,94 @@
+<UserControl x:Class="BrowseDesk.App.Views.RadioView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="clr-namespace:BrowseDesk.App.Views"
+             Background="{DynamicResource App.Surface}">
+    <UserControl.Resources>
+        <Style x:Key="SectionLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TextMuted}" />
+            <Setter Property="Margin" Value="0,14,0,4" />
+        </Style>
+        <Style x:Key="RowButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- One station: striped rows (odd rows shaded), double-click plays. -->
+        <DataTemplate x:Key="StationRow" DataType="{x:Type v:StationItem}">
+            <Border x:Name="Row" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource App.GridLines}" Padding="4,4" Background="Transparent"
+                    MouseLeftButtonDown="OnRowMouseDown">
+                <DockPanel>
+                    <Button DockPanel.Dock="Left" Style="{StaticResource RowButton}" Click="OnPlayStation" ToolTip="Play">
+                        <TextBlock Text="&#xE768;" Style="{StaticResource Icon}" />
+                    </Button>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource RowButton}" Click="OnToggleFavorite" ToolTip="{Binding FavoriteHint}">
+                        <TextBlock Text="{Binding FavoriteGlyph}" Style="{StaticResource Icon}" />
+                    </Button>
+                    <StackPanel VerticalAlignment="Center" Margin="6,0">
+                        <TextBlock x:Name="StationName" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" v:TrimmedTooltip.Enabled="True" />
+                        <TextBlock Text="{Binding Details}" FontSize="12" Foreground="{DynamicResource App.TextMuted}" TextTrimming="CharacterEllipsis"
+                                   v:TrimmedTooltip.Enabled="True" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ContentPresenter}}" Value="1">
+                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource App.RowStripe}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                    <Setter TargetName="StationName" Property="Foreground" Value="{DynamicResource App.Accent}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <DockPanel Margin="20,16,20,8">
+        <Border DockPanel.Dock="Top" Background="{DynamicResource App.SurfaceAlt}" BorderBrush="{DynamicResource App.Border}" BorderThickness="1"
+                CornerRadius="6" Padding="14,10">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="FavoriteNow" Style="{StaticResource RowButton}" Click="OnFavoriteNow" ToolTip="Keep this station in your favourites">
+                        <TextBlock x:Name="FavoriteNowGlyph" Text="&#xE734;" Style="{StaticResource Icon}" />
+                    </Button>
+                    <Button x:Name="PauseButton" Style="{StaticResource RowButton}" Click="OnPause" ToolTip="Pause or play">
+                        <TextBlock x:Name="PauseGlyph" Text="&#xE769;" Style="{StaticResource Icon}" />
+                    </Button>
+                    <Button x:Name="StopButton" Style="{StaticResource RowButton}" Click="OnStop" ToolTip="Stop the radio (and its speakers)">
+                        <TextBlock Text="&#xE71A;" Style="{StaticResource Icon}" />
+                    </Button>
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Left" Text="&#xEC05;" FontFamily="{StaticResource IconFont}" FontSize="26" VerticalAlignment="Center"
+                           Margin="0,0,12,0" Foreground="{DynamicResource App.Accent}" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="StationTitle" Text="No station" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                               v:TrimmedTooltip.Enabled="True" />
+                    <TextBlock x:Name="SongText" Text="Pick a station below." Foreground="{DynamicResource App.TextMuted}" TextTrimming="CharacterEllipsis"
+                               v:TrimmedTooltip.Enabled="True" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <DockPanel DockPanel.Dock="Top" Margin="0,14,0,0">
+            <Button DockPanel.Dock="Right" Content="Search" Click="OnSearch" Margin="6,0,0,0" Padding="14,4" />
+            <ComboBox x:Name="SearchBy" DockPanel.Dock="Right" Width="110" Margin="6,0,0,0" SelectedIndex="0" AutomationProperties.Name="Search by">
+                <ComboBoxItem Content="Name" />
+                <ComboBoxItem Content="Genre" />
+            </ComboBox>
+            <TextBox x:Name="SearchText" VerticalContentAlignment="Center" KeyDown="OnSearchKey" AutomationProperties.Name="Search stations" />
+        </DockPanel>
+        <TextBlock x:Name="Status" DockPanel.Dock="Top" FontSize="12" Foreground="{DynamicResource App.TextMuted}" Margin="2,6,0,0" TextWrapping="Wrap" />
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <TextBlock Text="FAVOURITES" Style="{StaticResource SectionLabel}" />
+                <TextBlock x:Name="NoFavorites" Text="Click ☆ next to a station to keep it here." Foreground="{DynamicResource App.TextMuted}" Margin="4,2" />
+                <ItemsControl x:Name="Favorites" ItemTemplate="{StaticResource StationRow}" AlternationCount="2" />
+                <TextBlock x:Name="ResultsLabel" Text="POPULAR STATIONS" Style="{StaticResource SectionLabel}" />
+                <ItemsControl x:Name="Results" ItemTemplate="{StaticResource StationRow}" AlternationCount="2" />
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

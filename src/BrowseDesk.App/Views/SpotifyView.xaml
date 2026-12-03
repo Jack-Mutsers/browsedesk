@@ -1,0 +1,46 @@
+<UserControl x:Class="BrowseDesk.App.Views.SpotifyView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="{DynamicResource App.Surface}">
+    <UserControl.Resources>
+        <Style x:Key="PlayerButton" TargetType="Button" BasedOn="{StaticResource ToolButton}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="10" />
+            <Setter Property="Margin" Value="6,0" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440" Margin="24">
+            <Border Width="240" Height="240" CornerRadius="8" Background="{DynamicResource App.SurfaceAlt}" BorderBrush="{DynamicResource App.Border}"
+                    BorderThickness="1" ClipToBounds="True">
+                <Grid>
+                    <TextBlock Text="&#xEC4F;" FontFamily="{StaticResource IconFont}" FontSize="72" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Foreground="{DynamicResource App.TextMuted}" />
+                    <Image x:Name="Cover" Stretch="UniformToFill" />
+                </Grid>
+            </Border>
+            <TextBlock x:Name="TrackTitle" Text="Spotify" FontSize="20" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap" Margin="0,18,0,0" />
+            <TextBlock x:Name="TrackArtist" FontSize="14" Foreground="{DynamicResource App.TextMuted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0" />
+            <TextBlock x:Name="TrackAlbum" FontSize="12" Foreground="{DynamicResource App.TextMuted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,2,0,0" />
+
+            <StackPanel x:Name="Controls" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
+                <Button Style="{StaticResource PlayerButton}" Click="OnPrevious" ToolTip="Previous">
+                    <TextBlock Text="&#xE892;" FontFamily="{StaticResource IconFont}" FontSize="20" />
+                </Button>
+                <Button Style="{StaticResource PlayerButton}" Click="OnPlayPause" ToolTip="Play or pause">
+                    <TextBlock x:Name="PlayPauseGlyph" Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="28" />
+                </Button>
+                <Button Style="{StaticResource PlayerButton}" Click="OnNext" ToolTip="Next">
+                    <TextBlock Text="&#xE893;" FontFamily="{StaticResource IconFont}" FontSize="20" />
+                </Button>
+            </StackPanel>
+
+            <Button x:Name="OpenSpotify" Content="Open Spotify" HorizontalAlignment="Center" Padding="16,6" Margin="0,16,0,0" Click="OnOpenSpotify"
+                    Background="{DynamicResource App.Accent}" Foreground="White" Visibility="Collapsed" />
+            <TextBlock x:Name="Hint" FontSize="12" Foreground="{DynamicResource App.TextMuted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,18,0,0"
+                       Text="Choose where Spotify plays under Outputs on the right: Google speakers, this PC or a Bluetooth speaker. Spotify always plays on this PC or a device of it too; Windows can't take the sound of a muted app." />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -11,9 +11,95 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
         </Style>
+
+        <!-- An app on the left strip: icon above its name; the chosen one raised with an accent bar, like the tabs. -->
+        <Style x:Key="AppButton" TargetType="ToggleButton">
+            <Setter Property="Foreground" Value="{DynamicResource App.TextMuted}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Margin" Value="6,4" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Grid>
+                            <Border x:Name="Box" Background="{TemplateBinding Background}" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent"
+                                    Padding="4,8,4,6">
+                                <ContentPresenter HorizontalAlignment="Center" />
+                            </Border>
+                            <Border x:Name="Bar" Width="3" HorizontalAlignment="Left" Margin="-6,10" CornerRadius="1.5" Background="{DynamicResource App.Accent}"
+                                    Visibility="Collapsed" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource App.TabHover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource App.Text}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource App.TabSelected}" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource App.Border}" />
+                                <Setter TargetName="Bar" Property="Visibility" Value="Visible" />
+                                <Setter Property="Foreground" Value="{DynamicResource App.Text}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource App.Accent}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <DockPanel>
+        <Border x:Name="AppStrip" DockPanel.Dock="Left" Width="76" Background="{DynamicResource App.Sidebar}" BorderBrush="{DynamicResource App.Border}"
+                BorderThickness="0,0,1,0">
+            <DockPanel Margin="0,6">
+                <ToggleButton x:Name="OutputsToggle" DockPanel.Dock="Bottom" Style="{StaticResource AppButton}" Checked="OnOutputsToggled" Unchecked="OnOutputsToggled"
+                              ToolTip="Outputs: speakers, this PC, Bluetooth (Ctrl+Shift+M)" AutomationProperties.Name="Outputs">
+                    <StackPanel>
+                        <TextBlock Text="&#xE7F5;" FontFamily="{StaticResource IconFont}" FontSize="20" HorizontalAlignment="Center" />
+                        <TextBlock Text="Outputs" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                    </StackPanel>
+                </ToggleButton>
+                <StackPanel>
+                    <ToggleButton x:Name="WebApp" Tag="web" Style="{StaticResource AppButton}" Click="OnAppChosen" ToolTip="Web browser (Ctrl+1)"
+                                  AutomationProperties.Name="Web browser">
+                        <Grid>
+                            <StackPanel>
+                                <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="20" HorizontalAlignment="Center" />
+                                <TextBlock Text="Web" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Ellipse x:Name="WebLive" Width="8" Height="8" Fill="{DynamicResource App.Success}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Margin="0,-4,-10,0" Visibility="Collapsed" ToolTip="Sent to speakers or another output" />
+                        </Grid>
+                    </ToggleButton>
+                    <ToggleButton x:Name="RadioApp" Tag="radio" Style="{StaticResource AppButton}" Click="OnAppChosen" ToolTip="Radio (Ctrl+2)"
+                                  AutomationProperties.Name="Radio">
+                        <Grid>
+                            <StackPanel>
+                                <TextBlock Text="&#xEC05;" FontFamily="{StaticResource IconFont}" FontSize="20" HorizontalAlignment="Center" />
+                                <TextBlock Text="Radio" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Ellipse x:Name="RadioLive" Width="8" Height="8" Fill="{DynamicResource App.Success}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Margin="0,-4,-10,0" Visibility="Collapsed" ToolTip="Sent to speakers or another output" />
+                        </Grid>
+                    </ToggleButton>
+                    <ToggleButton x:Name="SpotifyApp" Tag="spotify" Style="{StaticResource AppButton}" Click="OnAppChosen" ToolTip="Spotify (Ctrl+3)"
+                                  AutomationProperties.Name="Spotify">
+                        <Grid>
+                            <StackPanel>
+                                <TextBlock Text="&#xEC4F;" FontFamily="{StaticResource IconFont}" FontSize="20" HorizontalAlignment="Center" />
+                                <TextBlock Text="Spotify" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Ellipse x:Name="SpotifyLive" Width="8" Height="8" Fill="{DynamicResource App.Success}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                     Margin="0,-4,-10,0" Visibility="Collapsed" ToolTip="Sent to speakers or another output" />
+                        </Grid>
+                    </ToggleButton>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
         <Grid x:Name="TabRow" DockPanel.Dock="Top" Margin="6,6,6,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -62,13 +148,6 @@
             <Button x:Name="SettingsButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Margin="4,0,0,0" Click="OnSettings" ToolTip="Settings">
                 <TextBlock Text="&#xE712;" Style="{StaticResource Icon}" />
             </Button>
-            <ToggleButton x:Name="MiniStreamToggle" DockPanel.Dock="Right" Margin="4,0,0,0" Padding="8,4" Checked="OnMiniStreamToggled" Unchecked="OnMiniStreamToggled"
-                          ToolTip="MiniStream: stream this tab to speakers (Ctrl+Shift+M)">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE7F5;" Style="{StaticResource Icon}" Margin="0,0,6,0" />
-                    <TextBlock Text="MiniStream" />
-                </StackPanel>
-            </ToggleButton>
             <Button x:Name="ExtensionsButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Margin="4,0,0,0" Click="OnExtensions" ToolTip="Extensions">
                 <TextBlock Text="&#xEA86;" Style="{StaticResource Icon}" />
             </Button>
@@ -122,9 +201,13 @@
                 <ColumnDefinition x:Name="SplitterColumn" Width="Auto" />
                 <ColumnDefinition x:Name="PanelColumn" Width="340" MinWidth="0" />
             </Grid.ColumnDefinitions>
+            <!-- The radio's player: a tab nobody sees, alive whichever app is shown. -->
+            <Grid x:Name="PlayerHost" />
             <Grid x:Name="BrowserHost" Background="{DynamicResource App.Surface}" />
+            <v:RadioView x:Name="RadioView" Visibility="Hidden" />
+            <v:SpotifyView x:Name="SpotifyView" Visibility="Hidden" />
             <GridSplitter x:Name="Splitter" Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{DynamicResource App.Border}" />
-            <v:MiniStreamPanel x:Name="MiniStream" Grid.Column="2" />
+            <v:OutputsPanel x:Name="Outputs" Grid.Column="2" />
         </Grid>
     </DockPanel>
 </Window>

@@ -45,6 +45,35 @@ public sealed class BrowserSettings
     /// <summary>Answer YouTube's "Video paused. Continue watching?" so a stream to the speakers keeps playing.</summary>
     public bool KeepYouTubePlaying { get; set; } = true;
 
+    /// <summary>The app shown on the left: <see cref="BrowseDesk.Core.Outputs.AudioApps"/>.</summary>
+    public string SelectedApp { get; set; } = BrowseDesk.Core.Outputs.AudioApps.Web;
+
+    /// <summary>Each app's outputs, by app (see <see cref="OutputsFor"/>).</summary>
+    public Dictionary<string, BrowseDesk.Core.Outputs.AppOutputs> Outputs { get; set; } = [];
+
+    /// <summary>The radio stations kept as favourites, in their order.</summary>
+    public List<Radio.RadioStation> RadioFavorites { get; set; } = [];
+
+    /// <summary>The station that played last, to start again with.</summary>
+    public Radio.RadioStation? LastStation { get; set; }
+
+    /// <summary>
+    /// An app's outputs. The web browser's start from the settings of the time before apps (the ticked speakers and
+    /// "only on the speakers"); the other apps play on this PC until speakers are chosen.
+    /// </summary>
+    public BrowseDesk.Core.Outputs.AppOutputs OutputsFor(string app)
+    {
+        if (!Outputs.TryGetValue(app, out var outputs))
+        {
+            outputs = app == BrowseDesk.Core.Outputs.AudioApps.Web
+                ? new() { Speakers = [.. SelectedSpeakers], Local = OnlyOnSpeakers ? BrowseDesk.Core.Outputs.LocalTarget.Silent : BrowseDesk.Core.Outputs.LocalTarget.ThisPc }
+                : new();
+            Outputs[app] = outputs;
+        }
+
+        return outputs;
+    }
+
     /// <summary>uBlock Origin Lite was installed (or deliberately removed: then it is not installed again).</summary>
     public bool UBlockLiteHandled { get; set; }
 

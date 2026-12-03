@@ -8,7 +8,13 @@ public sealed record Speaker(string Id, string Name, string Model, string Host, 
 
 public sealed record SpeakerStatus(double Volume, bool Muted, string? AppId, string? AppName, string? MediaState, string? MediaTitle, string? MediaArtist, string? MediaUrl);
 
-public sealed record HelperStream(string Id, string Name, string? Title, string? Artist, string Url, string? IngestUrl, int Listeners, string[]? Speakers);
+public sealed record HelperStream(string Id, string Name, string? Title, string? Artist, string Url, string? IngestUrl, int Listeners, string[]? Speakers, string[]? LocalOutputs = null);
+
+/// <summary>An app with sound on this PC (the root of its process tree).</summary>
+public sealed record AudioApp(int ProcessId, string Name, string Title, bool Playing, string? OutputId);
+
+/// <summary>A Windows playback device: speakers, headphones, a Bluetooth speaker.</summary>
+public sealed record AudioOutput(string Id, string Name, bool IsBluetooth, bool Connected, bool IsDefault);
 
 public sealed record CastResult(string Id, bool Ok, string? Message);
 
@@ -66,6 +72,31 @@ public sealed class MiniDeskAudioClient(HttpClient http)
 
     public Task<HelperStream> StartIngestAsync(string name, string? artist, int sampleRate, int channels, CancellationToken cancellationToken = default) =>
         SendAsync<HelperStream>(HttpMethod.Post, "/ingest", new { name, artist, sampleRate, channels }, cancellationToken);
+
+    public Task<AudioApp[]> AppsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<AudioApp[]>(HttpMethod.Get, "/apps", null, cancellationToken);
+
+    public Task<AudioOutput[]> OutputsAsync(CancellationToken cancellationToken = default) =>
+        SendAsync<AudioOutput[]>(HttpMethod.Get, "/outputs", null, cancellationToken);
+
+    /// <summary>Sends an app's sound to an output (as in the Windows volume mixer); null: back to the Windows default.</summary>
+    public Task RouteAppAsync(int processId, string? outputId, CancellationToken cancellationToken = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, $"/apps/{processId}/route", new RouteBody(outputId), cancellationToken);
+
+    /// <summary>Asks Windows to connect a paired Bluetooth speaker.</summary>
+    public Task ConnectOutputAsync(string outputId, CancellationToken cancellationToken = default) =>
+        SendAsync<JsonElement>(HttpMethod.Post, "/outputs/connect", new { outputId }, cancellationToken);
+
+    /// <summary>A stream of an app's sound (captured by Windows), to cast to speakers.</summary>
+    public Task<HelperStream> StartAppStreamAsync(int processId, CancellationToken cancellationToken = default) =>
+        SendAsync<HelperStream>(HttpMethod.Post, "/streams", new { processId }, cancellationToken);
+
+    /// <summary>Plays a tab stream on an output of this PC as well (a Bluetooth speaker, headphones).</summary>
+    public Task<HelperStream> PlayLocalAsync(string streamId, string outputId, CancellationToken cancellationToken = default) =>
+        SendAsync<HelperStream>(HttpMethod.Post, $"/streams/{Uri.EscapeDataString(streamId)}/local", new { outputId }, cancellationToken);
+
+    public Task<HelperStream> StopLocalAsync(string streamId, string outputId, CancellationToken cancellationToken = default) =>
+        SendAsync<HelperStream>(HttpMethod.Delete, $"/streams/{Uri.EscapeDataString(streamId)}/local/{Uri.EscapeDataString(outputId)}", null, cancellationToken);
 
     /// <summary>A direct stream: the speakers play <paramref name="url"/> themselves (a station that can't be captured).</summary>
     public Task<HelperStream> StartDirectAsync(string url, string name, string? artist, CancellationToken cancellationToken = default) =>
@@ -125,6 +156,9 @@ public sealed class MiniDeskAudioClient(HttpClient http)
     }
 
     private sealed record StatusResponse(HelperStream[] Streams);
+
+    // Written with OutputId even when null: null routes the app back to the Windows default.
+    private sealed record RouteBody([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? OutputId);
 
     private sealed record CastResponse(CastResult[] Results);
 

@@ -1,4 +1,4 @@
-<UserControl x:Class="BrowseDesk.App.Views.MiniStreamPanel"
+<UserControl x:Class="BrowseDesk.App.Views.OutputsPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:v="clr-namespace:BrowseDesk.App.Views"
@@ -10,30 +10,28 @@
             <Setter Property="TextWrapping" Value="NoWrap" />
             <Setter Property="v:TrimmedTooltip.Enabled" Value="True" />
         </Style>
+        <Style x:Key="SectionLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource App.TextMuted}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </UserControl.Resources>
 
     <DockPanel Margin="12">
         <StackPanel DockPanel.Dock="Top">
             <DockPanel>
-                <TextBlock Text="MiniStream" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock x:Name="Heading" Text="Outputs" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Style="{StaticResource FitText}" />
                 <TextBlock x:Name="HelperState" DockPanel.Dock="Right" Text="Connecting…" Foreground="{DynamicResource App.TextMuted}"
-                           FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                           FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="8,0,0,0" />
             </DockPanel>
+            <TextBlock x:Name="SourceTitle" Style="{StaticResource FitText}" Foreground="{DynamicResource App.TextMuted}" Margin="0,2,0,0" />
             <Button x:Name="StartHelper" Content="Start MiniDesk Audio" Margin="0,8,0,0" Visibility="Collapsed" Click="OnStartHelper"
                     Background="{DynamicResource App.Accent}" Foreground="White" />
-
-            <DockPanel Margin="0,14,0,4">
-                <TextBlock Text="SPEAKERS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource App.TextMuted}" VerticalAlignment="Center" />
-                <Button x:Name="Scan" Content="Scan" DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="10,2" Click="OnScan" />
-            </DockPanel>
         </StackPanel>
 
         <StackPanel DockPanel.Dock="Bottom">
-            <TextBlock Text="TAB" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource App.TextMuted}" Margin="0,12,0,4" />
-            <TextBlock x:Name="TabTitle" Style="{StaticResource FitText}" Text="This tab" />
-            <CheckBox x:Name="OnlyOnSpeakers" Content="Only on the speakers (silent on this PC)" Margin="0,8,0,0"
-                      Checked="OnOnlyOnSpeakersChanged" Unchecked="OnOnlyOnSpeakersChanged" />
-            <Grid Margin="0,10,0,0">
+            <Grid Margin="0,12,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="6" />
@@ -42,15 +40,20 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button x:Name="Connect" Content="Connect" Click="OnConnect" Background="{DynamicResource App.Accent}" Foreground="White"
-                        HorizontalAlignment="Stretch" ToolTip="Stream this tab to the ticked speakers" />
+                        HorizontalAlignment="Stretch" ToolTip="Send it to the ticked speakers and the chosen output of this PC" />
                 <Button x:Name="Pause" Grid.Column="2" Content="Pause" Click="OnPause" Padding="12,4" />
-                <Button x:Name="DisconnectAll" Grid.Column="4" Content="Disconnect all" Click="OnDisconnectAll" Padding="12,4" />
+                <Button x:Name="DisconnectAll" Grid.Column="4" Content="Disconnect all" Click="OnDisconnectAll" Padding="12,4"
+                        ToolTip="Stop the speakers, and play it on this PC as usual again" />
             </Grid>
             <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,10,0,0" MinHeight="18" />
         </StackPanel>
 
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
+                <DockPanel Margin="0,14,0,4">
+                    <TextBlock Text="GOOGLE SPEAKERS" Style="{StaticResource SectionLabel}" />
+                    <Button x:Name="Scan" Content="Scan" DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="10,2" Click="OnScan" />
+                </DockPanel>
                 <TextBlock x:Name="NoSpeakers" Text="No speakers yet. Click Scan to search your network." TextWrapping="Wrap"
                            Foreground="{DynamicResource App.TextMuted}" Visibility="Collapsed" />
                 <ItemsControl x:Name="Speakers">
@@ -60,7 +63,7 @@
                                 <StackPanel>
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right" Content="Disconnect" Padding="8,1" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"
-                                                Click="OnDisconnectSpeaker" Visibility="{Binding PlaysOurStream, Converter={StaticResource BoolToVisibility}}" />
+                                                Click="OnDisconnectSpeaker" Visibility="{Binding PlaysAnyOfOurs, Converter={StaticResource BoolToVisibility}}" />
                                         <CheckBox IsChecked="{Binding IsSelected}" VerticalAlignment="Top" Margin="0,2,6,0" MinWidth="0" Click="OnSpeakerTicked" />
                                         <StackPanel>
                                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Style="{StaticResource FitText}" />
@@ -87,6 +90,22 @@
                                     <Setter TargetName="StateText" Property="Foreground" Value="{DynamicResource App.Success}" />
                                 </DataTrigger>
                             </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="ON THIS PC" Style="{StaticResource SectionLabel}" Margin="0,16,0,4" />
+                <ItemsControl x:Name="LocalChoices">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type v:LocalChoice}">
+                            <RadioButton GroupName="LocalOutput" IsChecked="{Binding IsChecked}" Margin="0,3" Checked="OnLocalChosen"
+                                         ToolTip="{Binding Hint}">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource FitText}" />
+                                    <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{DynamicResource App.TextMuted}" Style="{StaticResource FitText}"
+                                               Visibility="{Binding HasDetail, Converter={StaticResource BoolToVisibility}}" />
+                                </StackPanel>
+                            </RadioButton>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

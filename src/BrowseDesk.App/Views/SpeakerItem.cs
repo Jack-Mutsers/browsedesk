@@ -4,7 +4,7 @@ using BrowseDesk.Core.MiniStream;
 
 namespace BrowseDesk.App.Views;
 
-/// <summary>One speaker row in the MiniStream panel.</summary>
+/// <summary>One speaker row in the Outputs panel.</summary>
 public sealed class SpeakerItem(Speaker speaker) : INotifyPropertyChanged
 {
     private bool isSelected;
@@ -14,6 +14,7 @@ public sealed class SpeakerItem(Speaker speaker) : INotifyPropertyChanged
     private bool muted;
     private bool isReachable;
     private bool playsOurStream;
+    private bool playsAnyOfOurs;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -41,7 +42,14 @@ public sealed class SpeakerItem(Speaker speaker) : INotifyPropertyChanged
 
     public bool IsReachable { get => isReachable; set => Set(ref isReachable, value); }
 
+    /// <summary>It plays the stream of the app shown in the Outputs panel.</summary>
     public bool PlaysOurStream { get => playsOurStream; set => Set(ref playsOurStream, value); }
+
+    /// <summary>It plays a stream of one of BrowseDesk's apps (it can be disconnected here).</summary>
+    public bool PlaysAnyOfOurs { get => playsAnyOfOurs; set => Set(ref playsAnyOfOurs, value); }
+
+    /// <summary>The app whose stream it plays.</summary>
+    public BrowseDesk.App.Services.AudioSource? PlayingSource { get; set; }
 
     /// <summary>The volume slider is being dragged: refreshes leave it alone.</summary>
     public bool IsDraggingVolume { get; set; }

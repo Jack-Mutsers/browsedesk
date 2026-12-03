@@ -7,6 +7,9 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using BrowseDesk.App.Services;
 using BrowseDesk.Core;
+using BrowseDesk.Core.MiniStream;
+using BrowseDesk.Core.Outputs;
+using BrowseDesk.Core.Radio;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 
@@ -24,6 +27,13 @@ public partial class MainWindow : Window
     private readonly HistoryStore history;
     private HistoryWindow? historyWindow;
     private CoreWebView2Environment? environment;
+    private readonly MiniDeskAudioClient audioClient = MiniDeskAudioClient.Create();
+    private readonly RadioPlayer radioPlayer = new();
+    private readonly SpotifyMedia spotifyMedia = new();
+    private readonly System.Windows.Threading.DispatcherTimer spotifyTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private TabSource? webSource;
+    private TabSource? radioSource;
+    private SpotifySource? spotifySource;
     private bool closing;
     private bool restartAfterClose;
     private WindowState stateBeforeFullScreen;
@@ -50,9 +60,9 @@ public partial class MainWindow : Window
         Tabs.ItemsSource = tabs;
         FavoritesBar.ItemsSource = favorites;
         NoFavorites.Visibility = favorites.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        FavoritesRow.Visibility = settings.FavoritesBarVisible ? Visibility.Visible : Visibility.Collapsed;
-        MiniStreamToggle.IsChecked = settings.MiniStreamPanelOpen;
-        ShowMiniStream(settings.MiniStreamPanelOpen);
+        ShowWebChrome();
+        OutputsToggle.IsChecked = settings.MiniStreamPanelOpen;
+        ShowOutputs(settings.MiniStreamPanelOpen);
 
         AddShortcut(Key.T, ModifierKeys.Control, () => _ = NewTabAsync(settings.HomePage));
         AddShortcut(Key.W, ModifierKeys.Control, () => { if (Current is { } tab) _ = CloseTabAsync(tab); });
@@ -62,10 +72,13 @@ public partial class MainWindow : Window
         AddShortcut(Key.F5, ModifierKeys.None, () => Current?.Core?.Reload());
         AddShortcut(Key.Left, ModifierKeys.Alt, () => OnBack(this, new RoutedEventArgs()));
         AddShortcut(Key.Right, ModifierKeys.Alt, () => OnForward(this, new RoutedEventArgs()));
-        AddShortcut(Key.M, ModifierKeys.Control | ModifierKeys.Shift, () => MiniStreamToggle.IsChecked = MiniStreamToggle.IsChecked != true);
+        AddShortcut(Key.M, ModifierKeys.Control | ModifierKeys.Shift, () => OutputsToggle.IsChecked = OutputsToggle.IsChecked != true);
         AddShortcut(Key.D, ModifierKeys.Control, () => OnStar(this, new RoutedEventArgs()));
         AddShortcut(Key.B, ModifierKeys.Control | ModifierKeys.Shift, ToggleFavoritesBar);
         AddShortcut(Key.H, ModifierKeys.Control, ShowHistory);
+        AddShortcut(Key.D1, ModifierKeys.Control, () => SelectApp(AudioApps.Web));
+        AddShortcut(Key.D2, ModifierKeys.Control, () => SelectApp(AudioApps.Radio));
+        AddShortcut(Key.D3, ModifierKeys.Control, () => SelectApp(AudioApps.Spotify));
 
         Loaded += async (_, _) => await StartAsync();
     }
@@ -98,7 +111,7 @@ public partial class MainWindow : Window
         }
 
         Tabs.SelectedIndex = Math.Clamp(startUrls.Count > 0 ? 0 : settings.SelectedTab, 0, tabs.Count - 1);
-        MiniStream.Initialize(settings, () => Current, SaveSettings, connect: smokeFolder is null);
+        StartApps();
 
         if (smokeFolder is not null)
         {
@@ -160,9 +173,9 @@ public partial class MainWindow : Window
 
     private async Task CloseTabAsync(BrowserTab tab)
     {
-        if (tab == MiniStream.StreamingTab)
+        if (tab == webSource?.StreamingTab)
         {
-            await MiniStream.StopStreamingAsync();
+            await webSource!.DisconnectAsync();
         }
 
         var index = tabs.IndexOf(tab);
@@ -205,7 +218,7 @@ public partial class MainWindow : Window
         }
 
         UpdateToolbar();
-        MiniStream.OnActiveTabChanged();
+        OnWebChanged();
     }
 
     private void OnTabChanged(object? sender, PropertyChangedEventArgs e)
@@ -213,7 +226,7 @@ public partial class MainWindow : Window
         if (sender == Current)
         {
             UpdateToolbar();
-            MiniStream.OnActiveTabChanged();
+            OnWebChanged();
         }
     }
 
@@ -318,18 +331,145 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnMiniStreamToggled(object sender, RoutedEventArgs e)
+    private void OnOutputsToggled(object sender, RoutedEventArgs e)
     {
-        settings.MiniStreamPanelOpen = MiniStreamToggle.IsChecked == true;
-        ShowMiniStream(settings.MiniStreamPanelOpen);
+        settings.MiniStreamPanelOpen = OutputsToggle.IsChecked == true;
+        ShowOutputs(settings.MiniStreamPanelOpen);
         SaveSettings();
     }
 
-    private void ShowMiniStream(bool show)
+    private void ShowOutputs(bool show)
     {
-        MiniStream.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        Splitter.Visibility = MiniStream.Visibility;
+        Outputs.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Splitter.Visibility = Outputs.Visibility;
         PanelColumn.Width = show ? new GridLength(Math.Max(PanelColumn.ActualWidth, 340)) : new GridLength(0);
+    }
+
+    internal TabSource WebSource => webSource!;
+
+    internal TabSource RadioSource => radioSource!;
+
+    internal SpotifySource SpotifySource => spotifySource!;
+
+    internal RadioPlayer Radio => radioPlayer;
+
+    /// <summary>
+    /// The apps on the left (web browser, radio, Spotify), each with its own outputs on the right. In the smoke run
+    /// nothing reaches MiniDesk Audio, the speakers or the station directory.
+    /// </summary>
+    private void StartApps()
+    {
+        var connect = smokeFolder is null;
+        webSource = new TabSource(AudioApps.Web, "Web browser", () => Current, () => Current?.Title ?? "No tab", audioClient);
+        radioSource = new TabSource(AudioApps.Radio, "Radio", () => radioPlayer.Station is null ? null : radioPlayer.Tab, () => radioPlayer.NowPlaying, audioClient);
+        spotifySource = new SpotifySource(spotifyMedia, audioClient);
+        radioPlayer.PropertyChanged += (_, _) => radioSource.RaiseNowPlaying();
+        spotifyMedia.PropertyChanged += (_, _) => spotifySource.RaiseNowPlaying();
+
+        var sources = new Dictionary<string, AudioSource>
+        {
+            [AudioApps.Web] = webSource,
+            [AudioApps.Radio] = radioSource,
+            [AudioApps.Spotify] = spotifySource,
+        };
+        foreach (var source in sources.Values)
+        {
+            source.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(AudioSource.IsConnected))
+                {
+                    Dispatcher.BeginInvoke(ShowLiveApps);
+                }
+            };
+        }
+
+        Outputs.Initialize(settings, audioClient, sources, SaveSettings, connect);
+        RadioView.Initialize(settings, SaveSettings, radioPlayer, connect ? RadioBrowserClient.Create() : null,
+            station => radioPlayer.PlayAsync(station, environment!, PlayerHost, muted: !connect),
+            StopRadioAsync,
+            () => radioSource.TogglePauseAsync());
+        SpotifyView.Initialize(spotifyMedia);
+
+        spotifyTimer.Tick += async (_, _) => await spotifyMedia.RefreshAsync();
+        spotifyTimer.Start();
+        _ = spotifyMedia.RefreshAsync();
+
+        SelectApp(AudioApps.All.Contains(settings.SelectedApp) ? settings.SelectedApp : AudioApps.Web);
+    }
+
+    /// <summary>Shows an app: its view in the middle and its outputs on the right.</summary>
+    internal void SelectApp(string app)
+    {
+        if (webSource is null)
+        {
+            return;
+        }
+
+        if (settings.SelectedApp != app)
+        {
+            settings.SelectedApp = app;
+            SaveSettings();
+        }
+
+        WebApp.IsChecked = app == AudioApps.Web;
+        RadioApp.IsChecked = app == AudioApps.Radio;
+        SpotifyApp.IsChecked = app == AudioApps.Spotify;
+
+        ShowWebChrome();
+        BrowserHost.Visibility = app == AudioApps.Web ? Visibility.Visible : Visibility.Hidden;
+        RadioView.Visibility = app == AudioApps.Radio ? Visibility.Visible : Visibility.Hidden;
+        SpotifyView.Visibility = app == AudioApps.Spotify ? Visibility.Visible : Visibility.Hidden;
+        Outputs.ShowApp(app);
+
+        if (app == AudioApps.Radio)
+        {
+            _ = RadioView.ShownAsync();
+        }
+        else if (app == AudioApps.Spotify)
+        {
+            _ = spotifyMedia.RefreshAsync();
+        }
+    }
+
+    private void OnAppChosen(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string app })
+        {
+            SelectApp(app);
+        }
+    }
+
+    /// <summary>The tab row, toolbar and favorites bar belong to the web browser.</summary>
+    private void ShowWebChrome()
+    {
+        var web = settings.SelectedApp == AudioApps.Web && WindowStyle != WindowStyle.None;
+        TabRow.Visibility = Toolbar.Visibility = web ? Visibility.Visible : Visibility.Collapsed;
+        FavoritesRow.Visibility = web && settings.FavoritesBarVisible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Another tab is shown, or the shown tab's title changed.</summary>
+    private void OnWebChanged()
+    {
+        webSource?.RaiseNowPlaying();
+        if (settings.SelectedApp == AudioApps.Web)
+        {
+            Outputs.OnSourceUpdated();
+        }
+    }
+
+    /// <summary>A green dot on each app that is sent to speakers or another output.</summary>
+    private void ShowLiveApps()
+    {
+        WebLive.Visibility = webSource?.IsConnected == true ? Visibility.Visible : Visibility.Collapsed;
+        RadioLive.Visibility = radioSource?.IsConnected == true ? Visibility.Visible : Visibility.Collapsed;
+        SpotifyLive.Visibility = spotifySource?.IsConnected == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Stops the radio: its speakers and outputs stop too.</summary>
+    private async Task StopRadioAsync()
+    {
+        await radioSource!.DisconnectAsync();
+        radioPlayer.Stop();
     }
 
     private async void OnExtensions(object sender, RoutedEventArgs e)
@@ -528,7 +668,7 @@ public partial class MainWindow : Window
     private void ToggleFavoritesBar()
     {
         settings.FavoritesBarVisible = !settings.FavoritesBarVisible;
-        FavoritesRow.Visibility = settings.FavoritesBarVisible ? Visibility.Visible : Visibility.Collapsed;
+        ShowWebChrome();
         SaveSettings();
     }
 
@@ -667,22 +807,23 @@ public partial class MainWindow : Window
 
     private void SetFullScreen(bool fullScreen)
     {
-        TabRow.Visibility = Toolbar.Visibility = fullScreen ? Visibility.Collapsed : Visibility.Visible;
-        FavoritesRow.Visibility = fullScreen || !settings.FavoritesBarVisible ? Visibility.Collapsed : Visibility.Visible;
+        AppStrip.Visibility = fullScreen ? Visibility.Collapsed : Visibility.Visible;
         if (fullScreen)
         {
             stateBeforeFullScreen = WindowState;
             WindowStyle = WindowStyle.None;
             WindowState = WindowState.Normal;
             WindowState = WindowState.Maximized;
-            ShowMiniStream(false);
+            ShowOutputs(false);
         }
         else
         {
             WindowStyle = WindowStyle.SingleBorderWindow;
             WindowState = stateBeforeFullScreen;
-            ShowMiniStream(settings.MiniStreamPanelOpen);
+            ShowOutputs(settings.MiniStreamPanelOpen);
         }
+
+        ShowWebChrome();
     }
 
     private void AddShortcut(Key key, ModifierKeys modifiers, Action action)
@@ -717,13 +858,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Stop a MiniStream stream first, so the speakers stop and MiniDesk Audio ends it.
+        // Stop every app's streams first, so the speakers stop, MiniDesk Audio ends the streams and Spotify goes back to its output.
         e.Cancel = true;
         closing = true;
         settings.OpenTabs = [.. tabs.Select(tab => tab.Url).OfType<string>().Where(url => url != "about:blank")];
         settings.SelectedTab = Math.Max(0, Tabs.SelectedIndex);
         SaveSettings();
-        await MiniStream.StopStreamingAsync();
+        await Outputs.DisconnectEverythingAsync();
+        radioPlayer.Dispose();
         if (restartAfterClose)
         {
             ThemeService.RestartAfterExit();

@@ -1,0 +1,539 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Threading;
+using BrowseDesk.App.Services;
+using BrowseDesk.Core;
+using BrowseDesk.Core.MiniStream;
+using BrowseDesk.Core.Outputs;
+
+namespace BrowseDesk.App.Views;
+
+/// <summary>
+/// The outputs of the app chosen on the left (web browser, radio, Spotify): the Google speakers it streams to, and
+/// where it sounds on this PC (silent, here as usual, or another output such as a Bluetooth speaker). Each app has its
+/// own outputs and they can play at the same time. Talks to MiniDesk Audio on this PC.
+/// </summary>
+public partial class OutputsPanel : UserControl
+{
+    private readonly ObservableCollection<SpeakerItem> speakers = [];
+    private readonly ObservableCollection<LocalChoice> localChoices = [];
+    private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromSeconds(4) };
+    private MiniDeskAudioClient client = MiniDeskAudioClient.Create();
+    private BrowserSettings settings = new();
+    private Action save = () => { };
+    private IReadOnlyDictionary<string, AudioSource> sources = new Dictionary<string, AudioSource>();
+    private AudioSource? source;
+    private IReadOnlyList<HelperStream> streams = [];
+    private IReadOnlyList<AudioOutput> outputs = [];
+    private string outputsKey = string.Empty;
+    private bool helperUp;
+    private bool buildingChoices;
+
+    public OutputsPanel()
+    {
+        InitializeComponent();
+        Speakers.ItemsSource = speakers;
+        LocalChoices.ItemsSource = localChoices;
+        refreshTimer.Tick += async (_, _) => await RefreshAsync();
+    }
+
+    /// <summary>The app whose outputs are shown.</summary>
+    public AudioSource? Source => source;
+
+    /// <param name="connect">False in the smoke run: it must never reach MiniDesk Audio or the speakers.</param>
+    public void Initialize(BrowserSettings browserSettings, MiniDeskAudioClient audioClient, IReadOnlyDictionary<string, AudioSource> appSources, Action saveSettings, bool connect = true)
+    {
+        settings = browserSettings;
+        client = audioClient;
+        sources = appSources;
+        save = saveSettings;
+        foreach (var each in sources.Values)
+        {
+            each.PropertyChanged += OnSourceChanged;
+        }
+
+        ShowApp(settings.SelectedApp);
+        if (connect)
+        {
+            _ = StartAsync();
+        }
+        else
+        {
+            HelperState.Text = "Off in test runs";
+            UpdateButtons();
+        }
+    }
+
+    /// <summary>Shows the outputs of another app.</summary>
+    public void ShowApp(string app)
+    {
+        source = sources.TryGetValue(app, out var found) ? found : sources.Values.FirstOrDefault();
+        if (source is null)
+        {
+            return;
+        }
+
+        Heading.Text = $"Outputs · {source.Name}";
+        var chosen = settings.OutputsFor(source.App);
+        foreach (var item in speakers)
+        {
+            item.IsSelected = chosen.Speakers.Contains(item.Id);
+        }
+
+        BuildLocalChoices();
+        ShowSpeakerStates();
+        Say(string.Empty, false);
+        OnSourceUpdated();
+    }
+
+    /// <summary>Call when what the shown app plays changes (another tab, a new title).</summary>
+    public void OnSourceUpdated()
+    {
+        SourceTitle.Text = source is null ? string.Empty : (source.IsConnected ? "📡 " : string.Empty) + source.NowPlaying;
+        UpdateButtons();
+    }
+
+    /// <summary>Stops every app's streams and outputs (BrowseDesk closes).</summary>
+    public async Task DisconnectEverythingAsync()
+    {
+        foreach (var each in sources.Values.Where(each => each.IsConnected))
+        {
+            await each.DisconnectAsync();
+        }
+    }
+
+    private void OnSourceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender == source)
+        {
+            Dispatcher.BeginInvoke(OnSourceUpdated);
+        }
+    }
+
+    private async Task StartAsync()
+    {
+        if (!await client.IsRunningAsync())
+        {
+            HelperState.Text = "Starting MiniDesk Audio…";
+            if (MiniDeskAudioLauncher.Launch())
+            {
+                for (var attempt = 0; attempt < 30 && !await client.IsRunningAsync(); attempt++)
+                {
+                    await Task.Delay(300);
+                }
+            }
+        }
+
+        await RefreshAsync();
+        refreshTimer.Start();
+
+        if (helperUp && speakers.Count == 0)
+        {
+            OnScan(this, new RoutedEventArgs());
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            var known = await client.SpeakersAsync();
+            streams = await client.StreamsAsync();
+            outputs = await client.OutputsAsync();
+            SetHelperUp(true);
+
+            var chosen = source is null ? [] : settings.OutputsFor(source.App).Speakers;
+            foreach (var speaker in known)
+            {
+                var item = speakers.FirstOrDefault(existing => existing.Id == speaker.Id);
+                if (item is null)
+                {
+                    speakers.Add(new SpeakerItem(speaker) { IsSelected = chosen.Contains(speaker.Id) });
+                }
+                else
+                {
+                    item.Speaker = speaker;
+                }
+            }
+
+            foreach (var gone in speakers.Where(item => known.All(speaker => speaker.Id != item.Id)).ToList())
+            {
+                speakers.Remove(gone);
+            }
+
+            NoSpeakers.Visibility = speakers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            await Task.WhenAll(speakers.Select(RefreshSpeakerAsync));
+            ShowSpeakerStates();
+
+            var key = string.Join('|', outputs.Select(output => $"{output.Id}:{output.Name}:{output.Connected}:{output.IsDefault}"));
+            if (key != outputsKey)
+            {
+                outputsKey = key;
+                BuildLocalChoices();
+            }
+
+            // MiniDesk Audio ends a stream when its last speaker and output stop (also from MiniDesk's page).
+            // (A paused direct stream has no stream in MiniDesk Audio: it starts again when the page plays.)
+            foreach (var each in sources.Values)
+            {
+                if (each.Stream is { } running && streams.All(stream => stream.Id != running.Id))
+                {
+                    await each.StreamEndedAsync();
+                    if (each == source && !each.IsConnected)
+                    {
+                        Say($"The stream has ended. {each.Name} plays on this PC again.", false);
+                    }
+                }
+            }
+        }
+        catch (MiniDeskAudioException exception)
+        {
+            SetHelperUp(false);
+            Say(exception.Message, true);
+        }
+
+        OnSourceUpdated();
+    }
+
+    private async Task RefreshSpeakerAsync(SpeakerItem item)
+    {
+        try
+        {
+            var status = await client.SpeakerStatusAsync(item.Id);
+            item.IsReachable = true;
+            item.Muted = status.Muted;
+            if (!item.IsDraggingVolume)
+            {
+                item.Volume = Math.Round(status.Volume * 100);
+            }
+
+            // A speaker someone else has since cast to no longer plays the stream, even though it was sent there.
+            item.PlayingSource = sources.Values.FirstOrDefault(each => each.Stream is { } running
+                && item.Speaker.StreamId == running.Id
+                && streams.FirstOrDefault(stream => stream.Id == running.Id) is { } known
+                && status.MediaUrl == known.Url);
+            item.State = status.AppName is null ? "Idle" : status.MediaTitle is null ? status.AppName : $"{status.AppName} · {status.MediaTitle}";
+            item.Artist = status.MediaArtist;
+        }
+        catch (MiniDeskAudioException)
+        {
+            item.IsReachable = false;
+            item.PlayingSource = null;
+            item.State = "Not reachable";
+            item.Artist = null;
+        }
+    }
+
+    /// <summary>Which speakers play the shown app, and which play another of BrowseDesk's apps.</summary>
+    private void ShowSpeakerStates()
+    {
+        foreach (var item in speakers)
+        {
+            item.PlaysAnyOfOurs = item.PlayingSource is not null;
+            item.PlaysOurStream = item.PlayingSource is not null && item.PlayingSource == source;
+            if (item.PlayingSource is { } playing && streams.FirstOrDefault(stream => stream.Id == playing.Stream?.Id) is { } stream)
+            {
+                item.State = $"📡 {playing.Name} · {stream.Title ?? stream.Name}";
+                item.Artist = stream.Artist;
+            }
+        }
+    }
+
+    /// <summary>The choices under "On this PC": silent (not for Spotify), this PC, and the other outputs of this PC.</summary>
+    private void BuildLocalChoices()
+    {
+        if (source is null)
+        {
+            return;
+        }
+
+        buildingChoices = true;
+        try
+        {
+            var chosen = settings.OutputsFor(source.App);
+            if (!source.CanBeSilent && chosen.Local == LocalTarget.Silent)
+            {
+                chosen.Local = LocalTarget.ThisPc;
+            }
+
+            localChoices.Clear();
+            if (source.CanBeSilent)
+            {
+                localChoices.Add(new LocalChoice(LocalTarget.Silent, "Silent here", "Only on the speakers", "Muted on this PC while the speakers play it"));
+            }
+
+            var defaultOutput = outputs.FirstOrDefault(output => output.IsDefault);
+            localChoices.Add(new LocalChoice(LocalTarget.ThisPc, "This PC", defaultOutput?.Name ?? "The default output of Windows",
+                "Plays here as usual, on the output Windows uses by default"));
+            foreach (var output in outputs.Where(output => !output.IsDefault).OrderByDescending(output => output.IsBluetooth).ThenBy(output => output.Name))
+            {
+                localChoices.Add(new LocalChoice(output.Id, output.Name,
+                    output.IsBluetooth ? (output.Connected ? "Bluetooth" : "Bluetooth · connects when chosen") : null,
+                    source.CanBeSilent ? "MiniDesk Audio plays it on this output; the app itself is silent here" : "Windows sends the app to this output"));
+            }
+
+            if (LocalTarget.IsDevice(chosen.Local) && localChoices.All(choice => choice.Id != chosen.Local) && helperUp)
+            {
+                localChoices.Add(new LocalChoice(chosen.Local, "An output that is not here now", "Paired before; turn it on or pair it again", null));
+            }
+
+            foreach (var choice in localChoices)
+            {
+                choice.IsChecked = choice.Id == chosen.Local;
+            }
+        }
+        finally
+        {
+            buildingChoices = false;
+        }
+    }
+
+    private void SetHelperUp(bool up)
+    {
+        helperUp = up;
+        HelperState.Text = up ? "● MiniDesk Audio" : "MiniDesk Audio not running";
+        HelperState.Foreground = (System.Windows.Media.Brush)FindResource(up ? "App.Success" : "App.Danger");
+        StartHelper.Visibility = up ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateButtons()
+    {
+        var chosen = source is null ? null : settings.OutputsFor(source.App);
+        Scan.IsEnabled = helperUp;
+        Connect.IsEnabled = helperUp && source is { CanConnect: true } && chosen is not null
+            && (speakers.Any(item => item.IsSelected) || LocalTarget.IsDevice(chosen.Local));
+        Connect.Content = source?.IsConnected == true ? "Connect selected" : "Connect";
+        Pause.IsEnabled = source is { CanConnect: true };
+        DisconnectAll.IsEnabled = source?.IsConnected == true;
+    }
+
+    private void Say(string text, bool error)
+    {
+        Message.Text = text;
+        Message.Foreground = (System.Windows.Media.Brush)FindResource(error ? "App.Danger" : "App.Success");
+    }
+
+    private async void OnStartHelper(object sender, RoutedEventArgs e)
+    {
+        if (!MiniDeskAudioLauncher.Launch())
+        {
+            Say("MiniDesk Audio is not installed on this PC, or has never been started. Start it once; after that BrowseDesk starts it by itself.", true);
+            return;
+        }
+
+        Say("Starting MiniDesk Audio…", false);
+        for (var attempt = 0; attempt < 30 && !await client.IsRunningAsync(); attempt++)
+        {
+            await Task.Delay(300);
+        }
+
+        await RefreshAsync();
+    }
+
+    private async void OnScan(object sender, RoutedEventArgs e)
+    {
+        Scan.IsEnabled = false;
+        Scan.Content = "Scanning…";
+        try
+        {
+            var found = await client.ScanAsync();
+            Say($"Found {found.Length} speaker{(found.Length == 1 ? string.Empty : "s")}.", false);
+            await RefreshAsync();
+        }
+        catch (MiniDeskAudioException exception)
+        {
+            Say(exception.Message, true);
+        }
+        finally
+        {
+            Scan.Content = "Scan";
+            Scan.IsEnabled = helperUp;
+        }
+    }
+
+    private void OnSpeakerTicked(object sender, RoutedEventArgs e)
+    {
+        if (source is null)
+        {
+            return;
+        }
+
+        settings.OutputsFor(source.App).Speakers = [.. speakers.Where(item => item.IsSelected).Select(item => item.Id)];
+        save();
+        UpdateButtons();
+    }
+
+    private async void OnLocalChosen(object sender, RoutedEventArgs e)
+    {
+        if (buildingChoices || source is null || (sender as FrameworkElement)?.DataContext is not LocalChoice choice)
+        {
+            return;
+        }
+
+        var chosen = settings.OutputsFor(source.App);
+        if (chosen.Local == choice.Id)
+        {
+            return;
+        }
+
+        chosen.Local = choice.Id;
+        save();
+        UpdateButtons();
+        if (!source.IsConnected)
+        {
+            return;
+        }
+
+        try
+        {
+            await source.SetLocalAsync(choice.Id);
+            Say(choice.Id switch
+            {
+                LocalTarget.Silent => $"{source.Name} is silent on this PC now.",
+                LocalTarget.ThisPc => $"{source.Name} plays on this PC as usual again.",
+                _ => $"{source.Name} plays on {choice.Label} now.",
+            }, false);
+        }
+        catch (Exception exception) when (exception is MiniDeskAudioException or InvalidOperationException)
+        {
+            Say(exception.Message, true);
+        }
+    }
+
+    private async void OnConnect(object sender, RoutedEventArgs e)
+    {
+        if (source is not { } current)
+        {
+            return;
+        }
+
+        Connect.IsEnabled = false;
+        Say("Connecting…", false);
+        var chosen = settings.OutputsFor(current.App);
+        try
+        {
+            var results = await current.ConnectAsync([.. speakers.Where(item => item.IsSelected).Select(item => item.Id)], chosen.Local);
+            var failed = results.Where(result => !result.Ok).ToList();
+            string Names(IEnumerable<string> ids) => string.Join(", ", ids.Select(id => speakers.FirstOrDefault(item => item.Id == id)?.Name ?? id));
+            var here = chosen.Local switch
+            {
+                LocalTarget.Silent => $" {current.Name} is silent on this PC.",
+                LocalTarget.ThisPc => string.Empty,
+                var device => $" On this PC it plays on {localChoices.FirstOrDefault(choice => choice.Id == device)?.Label ?? "the chosen output"}.",
+            };
+
+            Say(failed.Count > 0
+                ? $"Could not connect {Names(failed.Select(result => result.Id))}: {failed[0].Message}"
+                : (results.Count > 0 ? $"Streaming to {Names(results.Select(result => result.Id))}." : "Connected.")
+                    + (current.ConnectNote is { } note ? " " + note : string.Empty) + here,
+                failed.Count > 0);
+        }
+        catch (Exception exception) when (exception is MiniDeskAudioException or InvalidOperationException or System.Net.WebSockets.WebSocketException)
+        {
+            Say(exception.Message, true);
+        }
+
+        await RefreshAsync();
+    }
+
+    private async void OnPause(object sender, RoutedEventArgs e)
+    {
+        if (source is null)
+        {
+            return;
+        }
+
+        try
+        {
+            Pause.Content = await source.TogglePauseAsync() ? "Play" : "Pause";
+        }
+        catch (InvalidOperationException exception)
+        {
+            Say(exception.Message, true);
+        }
+    }
+
+    private async void OnDisconnectAll(object sender, RoutedEventArgs e)
+    {
+        if (source is null)
+        {
+            return;
+        }
+
+        await source.DisconnectAsync();
+        Say($"Disconnected. {source.Name} plays on this PC as usual again.", false);
+        await RefreshAsync();
+    }
+
+    private async void OnDisconnectSpeaker(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not SpeakerItem item)
+        {
+            return;
+        }
+
+        try
+        {
+            item.PlayingSource?.Forget(item.Id);
+            await client.StopSpeakerAsync(item.Id);
+            Say($"{item.Name} disconnected.", false);
+        }
+        catch (MiniDeskAudioException exception)
+        {
+            Say(exception.Message, true);
+        }
+
+        await RefreshAsync();
+    }
+
+    private async void OnToggleMute(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is SpeakerItem item)
+        {
+            await SetVolumeAsync(item, null, !item.Muted);
+        }
+    }
+
+    private void OnVolumeDragStarted(object sender, DragStartedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is SpeakerItem item)
+        {
+            item.IsDraggingVolume = true;
+        }
+    }
+
+    private async void OnVolumeDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is SpeakerItem item)
+        {
+            item.IsDraggingVolume = false;
+            await SetVolumeAsync(item, item.Volume / 100, null);
+        }
+    }
+
+    private async void OnVolumeClicked(object sender, MouseButtonEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is SpeakerItem { IsDraggingVolume: false } item)
+        {
+            await SetVolumeAsync(item, item.Volume / 100, null);
+        }
+    }
+
+    private async Task SetVolumeAsync(SpeakerItem item, double? level, bool? muted)
+    {
+        try
+        {
+            var status = await client.SetVolumeAsync(item.Id, level, muted);
+            item.Muted = status.Muted;
+            item.Volume = Math.Round(status.Volume * 100);
+        }
+        catch (MiniDeskAudioException exception)
+        {
+            Say(exception.Message, true);
+        }
+    }
+}
