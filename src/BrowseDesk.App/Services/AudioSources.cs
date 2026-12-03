@@ -116,6 +116,12 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
             await DisconnectAsync();
         }
 
+        if (streamer is null && outputs is not null)
+        {
+            // This tab's own "Silent here" mute is handed to the stream, which mutes it as chosen from now on.
+            tab.Core.IsMuted = false;
+        }
+
         streamer ??= await TabStreamer.StartAsync(tab, Client, local != LocalTarget.ThisPc, preferDirect: !LocalTarget.IsDevice(local));
         IsConnected = true;
         var results = speakers.Count > 0 ? await streamer.CastAsync(speakers) : [];
@@ -139,6 +145,22 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
         {
             await streamer.SetLocalAsync(local);
         }
+        else
+        {
+            ApplySilence();
+        }
+    }
+
+    /// <summary>
+    /// A tab that is not streaming follows its own "Silent here" on this PC: muted, or sounding as usual. (While it streams,
+    /// the stream mutes it as chosen.) The Radio app's player has no outputs of its own and is left alone.
+    /// </summary>
+    public void ApplySilence()
+    {
+        if (outputs is not null && streamer is null && currentTab() is { } tab)
+        {
+            tab.Core.IsMuted = outputs.Local == LocalTarget.Silent;
+        }
     }
 
     /// <summary>The speakers play the station themselves: they go on without BrowseDesk.</summary>
@@ -155,6 +177,7 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
         }
 
         IsConnected = false;
+        ApplySilence();
     }
 
     public override async Task<bool> TogglePauseAsync()

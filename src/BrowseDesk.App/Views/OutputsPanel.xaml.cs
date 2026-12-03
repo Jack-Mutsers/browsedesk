@@ -435,6 +435,46 @@ public partial class OutputsPanel : UserControl
     /// <summary>The outputs of a source: a tab's own, or the app's.</summary>
     private AppOutputs Chosen(AudioSource shown) => shown.OwnOutputs ?? settings.OutputsFor(shown.App);
 
+    /// <summary>
+    /// An output belongs to one source at a time. Before <paramref name="taker"/> starts on these speakers or this device
+    /// of this PC, every other source lets go of them: it forgets the speakers, a device goes back to silent, and a
+    /// stream left with nothing to play on is disconnected.
+    /// </summary>
+    private async Task ReleaseFromOthersAsync(AudioSource taker, IReadOnlyCollection<string> takenSpeakers, string local)
+    {
+        var device = LocalTarget.IsDevice(local) ? local : null;
+        foreach (var other in allSources().Where(each => each != taker && each.IsConnected))
+        {
+            var outputs = Chosen(other);
+            var released = false;
+            foreach (var speaker in takenSpeakers.Where(id => other.Stream?.Speakers?.Contains(id) == true || outputs.Speakers.Contains(id)))
+            {
+                other.Forget(speaker);
+                outputs.Speakers.Remove(speaker);
+                released = true;
+            }
+
+            if (device is not null && outputs.Local == device)
+            {
+                outputs.Local = other.CanBeSilent ? LocalTarget.Silent : LocalTarget.ThisPc;
+                await other.SetLocalAsync(outputs.Local);
+                released = true;
+            }
+
+            if (!released)
+            {
+                continue;
+            }
+
+            if (outputs.Speakers.Count == 0 && !LocalTarget.IsDevice(outputs.Local))
+            {
+                await other.DisconnectAsync();
+            }
+
+            save();
+        }
+    }
+
     /// <summary>Saves a change. A tab's outputs also become the ones a new tab starts with (the last used).</summary>
     private void Remember(AudioSource changed)
     {
@@ -474,9 +514,15 @@ public partial class OutputsPanel : UserControl
                 if (LocalTarget.IsDevice(choice.Id) && helperUp && current.CanConnect)
                 {
                     Say("Connecting…", false);
+                    await ReleaseFromOthersAsync(current, [], choice.Id);
                     await current.ConnectAsync([], choice.Id);
                     Say($"{current.Name} plays on {choice.Label} now.", false);
                     await RefreshAsync();
+                }
+                else
+                {
+                    // Silent here mutes a tab at once, also without speakers; This PC makes it sound again.
+                    await current.SetLocalAsync(choice.Id);
                 }
 
                 return;
@@ -490,6 +536,7 @@ public partial class OutputsPanel : UserControl
                 return;
             }
 
+            await ReleaseFromOthersAsync(current, [], choice.Id);
             await current.SetLocalAsync(choice.Id);
             Say(choice.Id switch
             {
@@ -516,7 +563,9 @@ public partial class OutputsPanel : UserControl
         var chosen = Chosen(current);
         try
         {
-            var results = await current.ConnectAsync([.. speakers.Where(item => item.IsSelected).Select(item => item.Id)], chosen.Local);
+            var chosenSpeakers = speakers.Where(item => item.IsSelected).Select(item => item.Id).ToArray();
+            await ReleaseFromOthersAsync(current, chosenSpeakers, chosen.Local);
+            var results = await current.ConnectAsync(chosenSpeakers, chosen.Local);
             var failed = results.Where(result => !result.Ok).ToList();
             string Names(IEnumerable<string> ids) => string.Join(", ", ids.Select(id => speakers.FirstOrDefault(item => item.Id == id)?.Name ?? id));
             var here = chosen.Local switch

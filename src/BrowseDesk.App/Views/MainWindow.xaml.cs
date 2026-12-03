@@ -148,7 +148,17 @@ public partial class MainWindow : Window
     /// <param name="outputs">The tab's outputs; null: a copy of the last used ones.</param>
     private async Task<BrowserTab> CreateTabAsync(AppOutputs? outputs = null)
     {
-        var tab = new BrowserTab { BlockYouTubeMixes = settings.BlockYouTubeMixes, Outputs = outputs ?? settings.OutputsFor(AudioApps.Web).Copy() };
+        // A new tab starts with the speakers used last, but sounds on this PC: a new tab that is silent would seem broken.
+        if (outputs is null)
+        {
+            outputs = settings.OutputsFor(AudioApps.Web).Copy();
+            if (outputs.Local == LocalTarget.Silent)
+            {
+                outputs.Local = LocalTarget.ThisPc;
+            }
+        }
+
+        var tab = new BrowserTab { BlockYouTubeMixes = settings.BlockYouTubeMixes, Outputs = outputs };
         tab.Source = new TabSource(AudioApps.Web, "This tab", () => tab, () => tab.Title, audioClient, tab.Outputs);
         tab.Source.PropertyChanged += OnSourceConnectedChanged;
         tab.View.Visibility = Visibility.Hidden;
@@ -157,6 +167,9 @@ public partial class MainWindow : Window
         await tab.InitializeAsync(environment!);
         tab.Core.Profile.PreferredColorScheme = ThemeService.ColorSchemeFor(settings.Theme);
         await tab.SetKeepYouTubePlayingAsync(settings.KeepYouTubePlaying);
+
+        // A tab restored as "Silent here" is muted before its page can play.
+        tab.Source.ApplySilence();
 
         tab.Core.NewWindowRequested += OnNewWindowRequested;
         tab.Core.ContainsFullScreenElementChanged += (_, _) => SetFullScreen(tab.Core.ContainsFullScreenElement);

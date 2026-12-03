@@ -302,7 +302,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         var first = window.Current!;
         first.Outputs.Local = LocalTarget.Silent;
         var second = await window.NewTabAsync("about:blank");
-        var startsWithLastUsed = second.Outputs.Local == window.Settings.OutputsFor(AudioApps.Web).Local;
+        // ...except Silent here: a new tab sounds on this PC.
+        var lastLocal = window.Settings.OutputsFor(AudioApps.Web).Local;
+        var startsWithLastUsed = second.Outputs.Local == (lastLocal == LocalTarget.Silent ? LocalTarget.ThisPc : lastLocal);
         second.Outputs.Local = LocalTarget.ThisPc;
         window.Outputs.ShowOutputType(OutputTypeItem.ThisPc);
         string? Checked() => window.Outputs.LocalChoices.Items.Cast<LocalChoice>().FirstOrDefault(choice => choice.IsChecked)?.Id;
@@ -317,6 +319,16 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         result["tabOutputs"] = $"first {firstShows}, second {secondShows}, own source {first.Source != second.Source}, own outputs {first.Outputs != second.Outputs}";
         var tabOutputs = startsWithLastUsed && firstShows == LocalTarget.Silent && secondShows == LocalTarget.ThisPc && first.Source != second.Source && first.Outputs != second.Outputs
             && window.Outputs.Source == first.Source;
+
+        // "Silent here" mutes a tab at once, also without speakers; This PC makes it sound again.
+        second.Outputs.Local = LocalTarget.Silent;
+        await second.Source!.SetLocalAsync(LocalTarget.Silent);
+        var silentMutes = second.Core.IsMuted;
+        second.Outputs.Local = LocalTarget.ThisPc;
+        await second.Source.SetLocalAsync(LocalTarget.ThisPc);
+        var thisPcUnmutes = !second.Core.IsMuted;
+        result["silentHereMutesTab"] = silentMutes && thisPcUnmutes;
+        tabOutputs = tabOutputs && silentMutes && thisPcUnmutes;
         await window.CloseTabAsync(second);
         window.Outputs.ShowOutputType(OutputTypeItem.Google);
 
