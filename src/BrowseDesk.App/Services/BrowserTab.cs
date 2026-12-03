@@ -38,6 +38,12 @@ public sealed class BrowserTab : INotifyPropertyChanged
     /// <summary>The tab streams to speakers through MiniStream.</summary>
     public bool IsStreaming { get => isStreaming; set => Set(ref isStreaming, value); }
 
+    /// <summary>This tab's own outputs: its speakers and where it sounds on this PC.</summary>
+    public BrowseDesk.Core.Outputs.AppOutputs Outputs { get; set; } = new();
+
+    /// <summary>Sends this tab to its outputs (each tab streams on its own; several can at once).</summary>
+    public TabSource? Source { get; set; }
+
     /// <summary>Opens YouTube links without their automatic Mix (<see cref="YouTubeMix"/>).</summary>
     public bool BlockYouTubeMixes { get; set; }
 

@@ -27,7 +27,8 @@ public partial class OutputsPanel : UserControl
     private MiniDeskAudioClient client = MiniDeskAudioClient.Create();
     private BrowserSettings settings = new();
     private Action save = () => { };
-    private IReadOnlyDictionary<string, AudioSource> sources = new Dictionary<string, AudioSource>();
+    private Func<string, AudioSource?> sourceFor = _ => null;
+    private Func<IReadOnlyList<AudioSource>> allSources = () => [];
     private AudioSource? source;
     private IReadOnlyList<HelperStream> streams = [];
     private IReadOnlyList<AudioOutput> outputs = [];
@@ -88,17 +89,17 @@ public partial class OutputsPanel : UserControl
     /// <summary>The app whose outputs are shown.</summary>
     public AudioSource? Source => source;
 
+    /// <param name="sourceOf">The source an app shows: for the web browser, the selected tab's.</param>
+    /// <param name="everySource">Every source (each tab, the radio, Spotify): for the speakers' state and closing.</param>
     /// <param name="connect">False in the smoke run: it must never reach MiniDesk Audio or the speakers.</param>
-    public void Initialize(BrowserSettings browserSettings, MiniDeskAudioClient audioClient, IReadOnlyDictionary<string, AudioSource> appSources, Action saveSettings, bool connect = true)
+    public void Initialize(BrowserSettings browserSettings, MiniDeskAudioClient audioClient, Func<string, AudioSource?> sourceOf,
+        Func<IEnumerable<AudioSource>> everySource, Action saveSettings, bool connect = true)
     {
         settings = browserSettings;
         client = audioClient;
-        sources = appSources;
+        sourceFor = sourceOf;
+        allSources = () => [.. everySource()];
         save = saveSettings;
-        foreach (var each in sources.Values)
-        {
-            each.PropertyChanged += OnSourceChanged;
-        }
 
         ShowApp(settings.SelectedApp);
         ShowOutputType(settings.OutputsView);
@@ -113,17 +114,33 @@ public partial class OutputsPanel : UserControl
         }
     }
 
-    /// <summary>Shows the outputs of another app.</summary>
+    /// <summary>Shows the outputs of another app, or of the tab now selected in the web browser.</summary>
     public void ShowApp(string app)
     {
-        source = sources.TryGetValue(app, out var found) ? found : sources.Values.FirstOrDefault();
+        var shown = sourceFor(app);
+        if (shown != source)
+        {
+            if (source is not null)
+            {
+                source.PropertyChanged -= OnSourceChanged;
+            }
+
+            source = shown;
+            if (source is not null)
+            {
+                source.PropertyChanged += OnSourceChanged;
+            }
+        }
+
         if (source is null)
         {
+            Heading.Text = "Outputs";
+            UpdateButtons();
             return;
         }
 
         Heading.Text = $"Outputs · {source.Name}";
-        var chosen = settings.OutputsFor(source.App);
+        var chosen = Chosen(source);
         foreach (var item in speakers)
         {
             item.IsSelected = chosen.Speakers.Contains(item.Id);
@@ -145,7 +162,7 @@ public partial class OutputsPanel : UserControl
     /// <summary>Stops every app's streams and outputs (BrowseDesk closes).</summary>
     public async Task DisconnectEverythingAsync()
     {
-        foreach (var each in sources.Values.Where(each => each.IsConnected))
+        foreach (var each in allSources().Where(each => each.IsConnected))
         {
             await each.DisconnectAsync();
         }
@@ -191,7 +208,7 @@ public partial class OutputsPanel : UserControl
             outputs = await client.OutputsAsync();
             SetHelperUp(true);
 
-            var chosen = source is null ? [] : settings.OutputsFor(source.App).Speakers;
+            var chosen = source is null ? [] : Chosen(source).Speakers;
             foreach (var speaker in known)
             {
                 var item = speakers.FirstOrDefault(existing => existing.Id == speaker.Id);
@@ -223,7 +240,7 @@ public partial class OutputsPanel : UserControl
 
             // MiniDesk Audio ends a stream when its last speaker and output stop (also from MiniDesk's page).
             // (A paused direct stream has no stream in MiniDesk Audio: it starts again when the page plays.)
-            foreach (var each in sources.Values)
+            foreach (var each in allSources())
             {
                 if (each.Stream is { } running && streams.All(stream => stream.Id != running.Id))
                 {
@@ -257,7 +274,7 @@ public partial class OutputsPanel : UserControl
             }
 
             // A speaker someone else has since cast to no longer plays the stream, even though it was sent there.
-            item.PlayingSource = sources.Values.FirstOrDefault(each => each.Stream is { } running
+            item.PlayingSource = allSources().FirstOrDefault(each => each.Stream is { } running
                 && item.Speaker.StreamId == running.Id
                 && streams.FirstOrDefault(stream => stream.Id == running.Id) is { } known
                 && status.MediaUrl == known.Url);
@@ -299,7 +316,7 @@ public partial class OutputsPanel : UserControl
         buildingChoices = true;
         try
         {
-            var chosen = settings.OutputsFor(source.App);
+            var chosen = Chosen(source);
             if (!source.CanBeSilent && chosen.Local == LocalTarget.Silent)
             {
                 chosen.Local = LocalTarget.ThisPc;
@@ -348,7 +365,7 @@ public partial class OutputsPanel : UserControl
     private void UpdateButtons()
     {
         ShowSummaries();
-        var chosen = source is null ? null : settings.OutputsFor(source.App);
+        var chosen = source is null ? null : Chosen(source);
         Scan.IsEnabled = helperUp;
         Connect.IsEnabled = helperUp && source is { CanConnect: true } && chosen is not null
             && (speakers.Any(item => item.IsSelected) || LocalTarget.IsDevice(chosen.Local));
@@ -408,9 +425,23 @@ public partial class OutputsPanel : UserControl
             return;
         }
 
-        settings.OutputsFor(source.App).Speakers = [.. speakers.Where(item => item.IsSelected).Select(item => item.Id)];
-        save();
+        Chosen(source).Speakers = [.. speakers.Where(item => item.IsSelected).Select(item => item.Id)];
+        Remember(source);
         UpdateButtons();
+    }
+
+    /// <summary>The outputs of a source: a tab's own, or the app's.</summary>
+    private AppOutputs Chosen(AudioSource shown) => shown.OwnOutputs ?? settings.OutputsFor(shown.App);
+
+    /// <summary>Saves a change. A tab's outputs also become the ones a new tab starts with (the last used).</summary>
+    private void Remember(AudioSource changed)
+    {
+        if (changed.OwnOutputs is { } own)
+        {
+            settings.Outputs[changed.App] = own.Copy();
+        }
+
+        save();
     }
 
     private async void OnLocalChosen(object sender, RoutedEventArgs e)
@@ -420,14 +451,14 @@ public partial class OutputsPanel : UserControl
             return;
         }
 
-        var chosen = settings.OutputsFor(source.App);
+        var chosen = Chosen(source);
         if (chosen.Local == choice.Id)
         {
             return;
         }
 
         chosen.Local = choice.Id;
-        save();
+        Remember(source);
         UpdateButtons();
         if (!source.IsConnected)
         {
@@ -459,7 +490,7 @@ public partial class OutputsPanel : UserControl
 
         Connect.IsEnabled = false;
         Say("Connecting…", false);
-        var chosen = settings.OutputsFor(current.App);
+        var chosen = Chosen(current);
         try
         {
             var results = await current.ConnectAsync([.. speakers.Where(item => item.IsSelected).Select(item => item.Id)], chosen.Local);

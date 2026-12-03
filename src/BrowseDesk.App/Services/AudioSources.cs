@@ -36,6 +36,9 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
     /// <summary>The app's stream in MiniDesk Audio, if it has one now.</summary>
     public abstract HelperStream? Stream { get; }
 
+    /// <summary>Outputs of its own (a browser tab); null: the app's outputs in the settings.</summary>
+    public virtual AppOutputs? OwnOutputs => null;
+
     /// <summary>A word on how it is sent, after connecting (for example that a station plays directly on the speakers).</summary>
     public virtual string? ConnectNote => null;
 
@@ -75,12 +78,15 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
     internal void RaiseNowPlaying() => Raise(nameof(NowPlaying));
 }
 
-/// <summary>A browser tab: the current tab of the web browser, or the radio's player.</summary>
-public sealed class TabSource(string app, string name, Func<BrowserTab?> currentTab, Func<string> nowPlaying, MiniDeskAudioClient client) : AudioSource(client)
+/// <summary>A browser tab: one tab of the web browser (with outputs of its own), or the radio's player.</summary>
+public sealed class TabSource(string app, string name, Func<BrowserTab?> currentTab, Func<string> nowPlaying, MiniDeskAudioClient client, AppOutputs? outputs = null)
+    : AudioSource(client)
 {
     private TabStreamer? streamer;
 
     public override string App => app;
+
+    public override AppOutputs? OwnOutputs => outputs;
 
     public override string Name => name;
 

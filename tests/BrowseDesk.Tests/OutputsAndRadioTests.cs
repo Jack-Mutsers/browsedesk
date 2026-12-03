@@ -72,6 +72,44 @@ public class AppOutputsTests
         }
     }
 
+    [Fact]
+    public void ANewTabStartsWithACopyOfTheLastUsedOutputs()
+    {
+        var last = new AppOutputs { Speakers = ["mini-1"], Local = LocalTarget.Silent };
+
+        var copy = last.Copy();
+        copy.Speakers.Add("mini-2");
+        copy.Local = LocalTarget.ThisPc;
+
+        Assert.Equal(["mini-1"], last.Speakers);
+        Assert.Equal(LocalTarget.Silent, last.Local);
+    }
+
+    [Fact]
+    public void KeepsEachOpenTabsOutputs()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"browsedesk-tabs-{Guid.NewGuid():N}.json");
+        try
+        {
+            var settings = new BrowserSettings
+            {
+                OpenTabs = ["https://a.test/", "https://b.test/"],
+                OpenTabOutputs = [new AppOutputs { Speakers = ["mini-1"], Local = LocalTarget.Silent }, null],
+            };
+            settings.Save(path);
+
+            var loaded = BrowserSettings.Load(path);
+
+            Assert.Equal(["mini-1"], loaded.OpenTabOutputs[0]!.Speakers);
+            Assert.Equal(LocalTarget.Silent, loaded.OpenTabOutputs[0]!.Local);
+            Assert.Null(loaded.OpenTabOutputs[1]);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(LocalTarget.Silent, false)]

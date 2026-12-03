@@ -31,7 +31,6 @@ public partial class MainWindow : Window
     private readonly RadioPlayer radioPlayer = new();
     private readonly SpotifyMedia spotifyMedia = new();
     private readonly System.Windows.Threading.DispatcherTimer spotifyTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private TabSource? webSource;
     private TabSource? radioSource;
     private SpotifySource? spotifySource;
     private bool closing;
@@ -104,10 +103,13 @@ public partial class MainWindow : Window
         var arguments = "--autoplay-policy=no-user-gesture-required" + (smokeFolder is null ? string.Empty : " --disable-gpu");
         environment = await CoreWebView2Environment.CreateAsync(null, paths.Profile, new CoreWebView2EnvironmentOptions(arguments) { AreBrowserExtensionsEnabled = true });
 
-        var urls = startUrls.Count > 0 ? startUrls : settings.OpenTabs.Count > 0 && smokeFolder is null ? settings.OpenTabs : [settings.HomePage];
-        foreach (var url in urls)
+        var restoring = startUrls.Count == 0 && settings.OpenTabs.Count > 0 && smokeFolder is null;
+        var urls = startUrls.Count > 0 ? startUrls : restoring ? settings.OpenTabs : [settings.HomePage];
+        for (var index = 0; index < urls.Count; index++)
         {
-            await NewTabAsync(AddressInput.ToUrl(url, settings.SearchTemplate), select: false);
+            // Each tab comes back with its own outputs.
+            var outputs = restoring ? settings.OpenTabOutputs.ElementAtOrDefault(index) : null;
+            await NewTabAsync(AddressInput.ToUrl(urls[index], settings.SearchTemplate), select: false, outputs);
         }
 
         Tabs.SelectedIndex = Math.Clamp(startUrls.Count > 0 ? 0 : settings.SelectedTab, 0, tabs.Count - 1);
@@ -130,9 +132,9 @@ public partial class MainWindow : Window
         }
     }
 
-    internal async Task<BrowserTab> NewTabAsync(string url, bool select = true)
+    internal async Task<BrowserTab> NewTabAsync(string url, bool select = true, AppOutputs? outputs = null)
     {
-        var tab = await CreateTabAsync();
+        var tab = await CreateTabAsync(outputs);
         if (select)
         {
             Tabs.SelectedItem = tab;
@@ -143,9 +145,12 @@ public partial class MainWindow : Window
         return tab;
     }
 
-    private async Task<BrowserTab> CreateTabAsync()
+    /// <param name="outputs">The tab's outputs; null: a copy of the last used ones.</param>
+    private async Task<BrowserTab> CreateTabAsync(AppOutputs? outputs = null)
     {
-        var tab = new BrowserTab { BlockYouTubeMixes = settings.BlockYouTubeMixes };
+        var tab = new BrowserTab { BlockYouTubeMixes = settings.BlockYouTubeMixes, Outputs = outputs ?? settings.OutputsFor(AudioApps.Web).Copy() };
+        tab.Source = new TabSource(AudioApps.Web, "This tab", () => tab, () => tab.Title, audioClient, tab.Outputs);
+        tab.Source.PropertyChanged += OnSourceConnectedChanged;
         tab.View.Visibility = Visibility.Hidden;
         BrowserHost.Children.Add(tab.View);
         tabs.Add(tab);
@@ -171,11 +176,11 @@ public partial class MainWindow : Window
         return tab;
     }
 
-    private async Task CloseTabAsync(BrowserTab tab)
+    internal async Task CloseTabAsync(BrowserTab tab)
     {
-        if (tab == webSource?.StreamingTab)
+        if (tab.Source is { IsConnected: true } source)
         {
-            await webSource!.DisconnectAsync();
+            await source.DisconnectAsync();
         }
 
         var index = tabs.IndexOf(tab);
@@ -218,7 +223,7 @@ public partial class MainWindow : Window
         }
 
         UpdateToolbar();
-        OnWebChanged();
+        OnWebChanged(tabSwitched: true);
     }
 
     private void OnTabChanged(object? sender, PropertyChangedEventArgs e)
@@ -345,7 +350,8 @@ public partial class MainWindow : Window
         PanelColumn.Width = show ? new GridLength(Math.Max(PanelColumn.ActualWidth, 340)) : new GridLength(0);
     }
 
-    internal TabSource WebSource => webSource!;
+
+    internal BrowserSettings Settings => settings;
 
     internal TabSource RadioSource => radioSource!;
 
@@ -360,30 +366,25 @@ public partial class MainWindow : Window
     private void StartApps()
     {
         var connect = smokeFolder is null;
-        webSource = new TabSource(AudioApps.Web, "Web browser", () => Current, () => Current?.Title ?? "No tab", audioClient);
         radioSource = new TabSource(AudioApps.Radio, "Radio", () => radioPlayer.Station is null ? null : radioPlayer.Tab, () => radioPlayer.NowPlaying, audioClient);
         spotifySource = new SpotifySource(spotifyMedia, audioClient);
         radioPlayer.PropertyChanged += (_, _) => radioSource.RaiseNowPlaying();
         spotifyMedia.PropertyChanged += (_, _) => spotifySource.RaiseNowPlaying();
 
-        var sources = new Dictionary<string, AudioSource>
-        {
-            [AudioApps.Web] = webSource,
-            [AudioApps.Radio] = radioSource,
-            [AudioApps.Spotify] = spotifySource,
-        };
-        foreach (var source in sources.Values)
-        {
-            source.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(AudioSource.IsConnected))
-                {
-                    Dispatcher.BeginInvoke(ShowLiveApps);
-                }
-            };
-        }
+        radioSource.PropertyChanged += OnSourceConnectedChanged;
+        spotifySource.PropertyChanged += OnSourceConnectedChanged;
 
-        Outputs.Initialize(settings, audioClient, sources, SaveSettings, connect);
+        // The web browser shows the selected tab's outputs: every tab has its own.
+        Outputs.Initialize(settings, audioClient,
+            app => app switch
+            {
+                AudioApps.Radio => radioSource,
+                AudioApps.Spotify => spotifySource,
+                _ => Current?.Source,
+            },
+            () => tabs.Select(tab => tab.Source).OfType<AudioSource>().Append(radioSource).Append(spotifySource),
+            SaveSettings,
+            connect);
         RadioView.Initialize(settings, SaveSettings, radioPlayer, connect ? RadioBrowserClient.Create() : null,
             station => radioPlayer.PlayAsync(station, environment!, PlayerHost, muted: !connect),
             StopRadioAsync,
@@ -400,7 +401,7 @@ public partial class MainWindow : Window
     /// <summary>Shows an app: its view in the middle and its outputs on the right.</summary>
     internal void SelectApp(string app)
     {
-        if (webSource is null)
+        if (radioSource is null)
         {
             return;
         }
@@ -447,20 +448,37 @@ public partial class MainWindow : Window
         FavoritesRow.Visibility = web && settings.FavoritesBarVisible ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Another tab is shown, or the shown tab's title changed.</summary>
-    private void OnWebChanged()
+    /// <summary>Another tab is shown (its own outputs show), or the shown tab's title changed.</summary>
+    private void OnWebChanged(bool tabSwitched = false)
     {
-        webSource?.RaiseNowPlaying();
-        if (settings.SelectedApp == AudioApps.Web)
+        Current?.Source?.RaiseNowPlaying();
+        if (settings.SelectedApp != AudioApps.Web || radioSource is null)
+        {
+            return;
+        }
+
+        if (tabSwitched)
+        {
+            Outputs.ShowApp(AudioApps.Web);
+        }
+        else
         {
             Outputs.OnSourceUpdated();
         }
     }
 
-    /// <summary>A green dot on each app that is sent to speakers or another output.</summary>
+    private void OnSourceConnectedChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AudioSource.IsConnected))
+        {
+            Dispatcher.BeginInvoke(ShowLiveApps);
+        }
+    }
+
+    /// <summary>A green dot on each app that is sent to speakers or another output (for the web browser: any tab).</summary>
     private void ShowLiveApps()
     {
-        WebLive.Visibility = webSource?.IsConnected == true ? Visibility.Visible : Visibility.Collapsed;
+        WebLive.Visibility = tabs.Any(tab => tab.Source?.IsConnected == true) ? Visibility.Visible : Visibility.Collapsed;
         RadioLive.Visibility = radioSource?.IsConnected == true ? Visibility.Visible : Visibility.Collapsed;
         SpotifyLive.Visibility = spotifySource?.IsConnected == true ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -861,7 +879,9 @@ public partial class MainWindow : Window
         // Stop every app's streams first, so the speakers stop, MiniDesk Audio ends the streams and Spotify goes back to its output.
         e.Cancel = true;
         closing = true;
-        settings.OpenTabs = [.. tabs.Select(tab => tab.Url).OfType<string>().Where(url => url != "about:blank")];
+        var kept = tabs.Where(tab => tab.Url is { } url && url != "about:blank").ToList();
+        settings.OpenTabs = [.. kept.Select(tab => tab.Url!)];
+        settings.OpenTabOutputs = [.. kept.Select(tab => tab.Outputs)];
         settings.SelectedTab = Math.Max(0, Tabs.SelectedIndex);
         SaveSettings();
         await Outputs.DisconnectEverythingAsync();

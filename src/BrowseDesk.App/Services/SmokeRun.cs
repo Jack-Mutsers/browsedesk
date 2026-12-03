@@ -284,7 +284,29 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
         window.Outputs.ShowOutputType(OutputTypeItem.Google);
 
-        return (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]! && (bool)result["outputTypeSwitches"]!
+        // Every tab has its own outputs: the panel shows the selected tab's, and a new tab starts with the last used.
+        var first = window.Current!;
+        first.Outputs.Local = LocalTarget.Silent;
+        var second = await window.NewTabAsync("about:blank");
+        var startsWithLastUsed = second.Outputs.Local == window.Settings.OutputsFor(AudioApps.Web).Local;
+        second.Outputs.Local = LocalTarget.ThisPc;
+        window.Outputs.ShowOutputType(OutputTypeItem.ThisPc);
+        string? Checked() => window.Outputs.LocalChoices.Items.Cast<LocalChoice>().FirstOrDefault(choice => choice.IsChecked)?.Id;
+        window.Tabs.SelectedItem = first;
+        await Task.Delay(300);
+        var firstShows = Checked();
+        window.Tabs.SelectedItem = second;
+        await Task.Delay(300);
+        var secondShows = Checked();
+        window.Tabs.SelectedItem = first;
+        await Task.Delay(300);
+        result["tabOutputs"] = $"first {firstShows}, second {secondShows}, own source {first.Source != second.Source}, own outputs {first.Outputs != second.Outputs}";
+        var tabOutputs = startsWithLastUsed && firstShows == LocalTarget.Silent && secondShows == LocalTarget.ThisPc && first.Source != second.Source && first.Outputs != second.Outputs
+            && window.Outputs.Source == first.Source;
+        await window.CloseTabAsync(second);
+        window.Outputs.ShowOutputType(OutputTypeItem.Google);
+
+        return tabOutputs && (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]! && (bool)result["outputTypeSwitches"]!
             && ((string[])result["radioOutputChoices"]!).SequenceEqual([LocalTarget.Silent, LocalTarget.ThisPc])
             && ((string[])result["spotifyOutputChoices"]!).SequenceEqual([LocalTarget.ThisPc])
             && window.Radio.Tab?.Core.IsMuted == true

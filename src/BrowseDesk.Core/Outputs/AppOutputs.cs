@@ -33,4 +33,7 @@ public sealed class AppOutputs
 
     /// <summary>See <see cref="LocalTarget"/>.</summary>
     public string Local { get; set; } = LocalTarget.ThisPc;
+
+    /// <summary>A copy (a new tab starts with a copy of the last used outputs).</summary>
+    public AppOutputs Copy() => new() { Speakers = [.. Speakers], Local = Local };
 }

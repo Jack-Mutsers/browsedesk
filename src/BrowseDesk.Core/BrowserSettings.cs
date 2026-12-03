@@ -26,6 +26,9 @@ public sealed class BrowserSettings
 
     public int SelectedTab { get; set; }
 
+    /// <summary>Each open tab's outputs, in the order of <see cref="OpenTabs"/> (null: the web browser's last used).</summary>
+    public List<BrowseDesk.Core.Outputs.AppOutputs?> OpenTabOutputs { get; set; } = [];
+
     public bool MiniStreamPanelOpen { get; set; } = true;
 
     /// <summary>Stream "only on the speakers": the tab is muted on this PC while it streams.</summary>
