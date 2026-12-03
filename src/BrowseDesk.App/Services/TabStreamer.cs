@@ -1,3 +1,4 @@
+using BrowseDesk.Core.Radio;
 using System.Threading.Channels;
 using BrowseDesk.Core.MiniStream;
 using BrowseDesk.Core.Outputs;
@@ -57,16 +58,17 @@ public sealed class TabStreamer : IAsyncDisposable
     public bool IsDirect => ingest is null;
 
     /// <param name="silentHere">Mute the tab on this PC (the capture still gets its sound).</param>
-    public static async Task<TabStreamer> StartAsync(BrowserTab tab, MiniDeskAudioClient client, bool silentHere)
+    /// <param name="preferDirect">A live station goes to the speakers as its own URL, so they keep playing it without BrowseDesk.</param>
+    public static async Task<TabStreamer> StartAsync(BrowserTab tab, MiniDeskAudioClient client, bool silentHere, bool preferDirect = false)
     {
         var capture = new TabCapture(tab.Core);
         try
         {
-            var info = await capture.StartAsync();
+            var info = await capture.StartAsync(preferDirect);
             TabStreamer streamer;
             if (info.DirectUrl is { } url)
             {
-                var direct = await client.StartDirectAsync(url, info.Title, info.Artist);
+                var direct = await client.StartDirectAsync(StationUrl.Stable(url), info.Title, info.Artist);
                 streamer = new TabStreamer(tab, client, capture, null, direct, url);
             }
             else
@@ -100,6 +102,9 @@ public sealed class TabStreamer : IAsyncDisposable
 
     /// <summary>A speaker was disconnected by hand: a direct stream doesn't start it again on the next station.</summary>
     public void Forget(string speakerId) => castTo = [.. castTo.Where(id => id != speakerId)];
+
+    /// <summary>The speakers this tab was sent to.</summary>
+    public IReadOnlyList<string> Speakers => castTo;
 
     public void SetSilentHere(bool silentHere) => Tab.Core.IsMuted = silentHere || wasMuted;
 
@@ -192,7 +197,7 @@ public sealed class TabStreamer : IAsyncDisposable
             directUrl = url;
             if (!paused && Stream is null)
             {
-                Stream = await client.StartDirectAsync(url, title, artist);
+                Stream = await client.StartDirectAsync(StationUrl.Stable(url), title, artist);
                 if (castTo.Length > 0)
                 {
                     await client.CastAsync(Stream.Id, castTo);

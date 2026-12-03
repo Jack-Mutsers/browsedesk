@@ -68,7 +68,9 @@ public sealed class RadioPlayer : INotifyPropertyChanged, IDisposable
 
         Station = next;
         Song = null;
-        Tab.Navigate(proxy.Register(next, out var id));
+
+        // Played (and sent to the speakers) from an address that keeps working; the station itself stays as saved.
+        Tab.Navigate(proxy.Register(next with { Url = StationUrl.Stable(next.Url) }, out var id));
         stationId = id;
     }
 

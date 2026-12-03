@@ -42,6 +42,9 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
     /// <summary>A word on how it is sent, after connecting (for example that a station plays directly on the speakers).</summary>
     public virtual string? ConnectNote => null;
 
+    /// <summary>The speakers play it on their own (a station's URL), so it is left playing when BrowseDesk closes.</summary>
+    public virtual bool PlaysWithoutUs => false;
+
     protected MiniDeskAudioClient Client { get; } = client;
 
     /// <summary>Sends the app to these speakers (added to the ones it plays on already) and to <paramref name="local"/>.</summary>
@@ -113,7 +116,7 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
             await DisconnectAsync();
         }
 
-        streamer ??= await TabStreamer.StartAsync(tab, Client, local != LocalTarget.ThisPc);
+        streamer ??= await TabStreamer.StartAsync(tab, Client, local != LocalTarget.ThisPc, preferDirect: !LocalTarget.IsDevice(local));
         IsConnected = true;
         var results = speakers.Count > 0 ? await streamer.CastAsync(speakers) : [];
         await streamer.SetLocalAsync(local);
@@ -123,11 +126,23 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
 
     public override async Task SetLocalAsync(string local)
     {
+        // A station the speakers play themselves has no sound here to send to a device: capture it instead.
+        if (streamer is { IsDirect: true } direct && LocalTarget.IsDevice(local))
+        {
+            var speakers = direct.Speakers.ToArray();
+            await DisconnectAsync();
+            await ConnectAsync(speakers, local);
+            return;
+        }
+
         if (streamer is not null)
         {
             await streamer.SetLocalAsync(local);
         }
     }
+
+    /// <summary>The speakers play the station themselves: they go on without BrowseDesk.</summary>
+    public override bool PlaysWithoutUs => streamer?.IsDirect == true;
 
     public override void Forget(string speakerId) => streamer?.Forget(speakerId);
 

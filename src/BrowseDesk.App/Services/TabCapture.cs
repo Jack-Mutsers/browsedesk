@@ -26,6 +26,7 @@ public sealed class TabCapture : IDisposable
     private readonly Dictionary<int, TaskCompletionSource<JsonElement>> calls = [];
     private int nextCall;
     private bool active;
+    private bool preferDirect;
 
     public TabCapture(CoreWebView2 core)
     {
@@ -48,9 +49,11 @@ public sealed class TabCapture : IDisposable
     /// <summary>The capture could not start again after the page changed.</summary>
     public event Action<string>? Failed;
 
-    public async Task<CaptureInfo> StartAsync()
+    /// <param name="preferDirect">A live station goes to the speakers as its own URL (they keep playing it without BrowseDesk).</param>
+    public async Task<CaptureInfo> StartAsync(bool preferDirect = false)
     {
-        var info = ToInfo(await CallAsync("start"));
+        this.preferDirect = preferDirect;
+        var info = ToInfo(await CallAsync("start", preferDirect));
         active = true;
 
         return info;
@@ -88,7 +91,7 @@ public sealed class TabCapture : IDisposable
     }
 
     /// <summary>Calls a method of the capture script (injecting it first) and waits for its result.</summary>
-    private async Task<JsonElement> CallAsync(string method)
+    private async Task<JsonElement> CallAsync(string method, bool argument = false)
     {
         await core.ExecuteScriptAsync(Script.Value);
         var id = ++nextCall;
@@ -96,7 +99,7 @@ public sealed class TabCapture : IDisposable
         calls[id] = result;
 
         await core.ExecuteScriptAsync($$"""
-            Promise.resolve().then(() => window.__browseDeskCapture.{{method}}()).then(
+            Promise.resolve().then(() => window.__browseDeskCapture.{{method}}({{(argument ? "true" : "false")}})).then(
                 (value) => window.chrome.webview.postMessage({ type: 'result', id: {{id}}, value: value ?? null }),
                 (error) => window.chrome.webview.postMessage({ type: 'result', id: {{id}}, error: String(error?.message ?? error) }));
             """);
@@ -169,7 +172,7 @@ public sealed class TabCapture : IDisposable
         try
         {
             // A new page with a station that can't be captured: it goes to the speakers directly.
-            if (ToInfo(await CallAsync("restart")) is { DirectUrl: { } url } info)
+            if (ToInfo(await CallAsync("restart", preferDirect)) is { DirectUrl: { } url } info)
             {
                 Direct?.Invoke(url, false, info.Title, info.Artist);
             }

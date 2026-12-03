@@ -269,6 +269,11 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         await Task.Delay(2500);
         var radioRmsBehindWeb = TailRms(samples);
         await capture.StopAsync();
+
+        // To speakers (no device of this PC chosen) the station goes as its own URL, so they keep playing without BrowseDesk.
+        var toSpeakers = await capture.StartAsync(preferDirect: true);
+        await capture.StopAsync();
+        result["radioAppDirectToSpeakers"] = toSpeakers.DirectUrl == station.Url;
         result["radioAppCaptured"] = info.DirectUrl is null;
         result["radioAppTitle"] = $"{info.Title} / {info.Artist}";
         result["radioAppCaptureRms"] = Math.Round(radioRms, 4);
@@ -306,7 +311,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         await window.CloseTabAsync(second);
         window.Outputs.ShowOutputType(OutputTypeItem.Google);
 
-        return tabOutputs && (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]! && (bool)result["outputTypeSwitches"]!
+        return tabOutputs && (bool)result["radioAppDirectToSpeakers"]! && (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]! && (bool)result["outputTypeSwitches"]!
             && ((string[])result["radioOutputChoices"]!).SequenceEqual([LocalTarget.Silent, LocalTarget.ThisPc])
             && ((string[])result["spotifyOutputChoices"]!).SequenceEqual([LocalTarget.ThisPc])
             && window.Radio.Tab?.Core.IsMuted == true

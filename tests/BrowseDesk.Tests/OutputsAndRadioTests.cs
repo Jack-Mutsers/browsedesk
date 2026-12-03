@@ -278,3 +278,14 @@ public class MiniDeskAudioClientAppTests
             http.Requests);
     }
 }
+
+public class StationUrlTests
+{
+    [Theory]
+    [InlineData("https://21223.live.streamtheworld.com/VERONICAAAC.aac", "https://playerservices.streamtheworld.com/api/livestream-redirect/VERONICAAAC.aac")]
+    [InlineData("http://22593.live.streamtheworld.com:80/SKYRADIO.mp3?dist=web", "https://playerservices.streamtheworld.com/api/livestream-redirect/SKYRADIO.mp3")]
+    [InlineData("https://icecast.omroep.nl/radio2-bb-mp3", "https://icecast.omroep.nl/radio2-bb-mp3")]
+    [InlineData("https://playerservices.streamtheworld.com/api/livestream-redirect/QMUSIC.mp3", "https://playerservices.streamtheworld.com/api/livestream-redirect/QMUSIC.mp3")]
+    public void StreamTheWorldServersBecomeTheRedirectAddress(string url, string expected) =>
+        Assert.Equal(expected, BrowseDesk.Core.Radio.StationUrl.Stable(url));
+}

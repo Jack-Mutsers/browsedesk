@@ -62,6 +62,8 @@ public sealed class RadioProxy : IDisposable
                 navigator.mediaSession.metadata = new MediaMetadata(song ? { title: song, artist: station.name } : { title: station.name });
             };
             window.__radioSong(null);
+            // The speakers play the station itself (MiniStream), so they keep playing when BrowseDesk closes.
+            audio.dataset.directUrl = station.direct;
             audio.addEventListener('error', () => {
                 // The proxy could not fetch it: play it from the station itself (MiniStream then plays it on speakers directly).
                 if (audio.getAttribute('src') === station.stream) {

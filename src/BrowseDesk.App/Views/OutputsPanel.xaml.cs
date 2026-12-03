@@ -163,7 +163,8 @@ public partial class OutputsPanel : UserControl
     /// <summary>Stops every app's streams and outputs (BrowseDesk closes).</summary>
     public async Task DisconnectEverythingAsync()
     {
-        foreach (var each in allSources().Where(each => each.IsConnected))
+        // A station the speakers play themselves goes on: closing BrowseDesk doesn't silence the Minis.
+        foreach (var each in allSources().Where(each => each.IsConnected && !each.PlaysWithoutUs))
         {
             await each.DisconnectAsync();
         }

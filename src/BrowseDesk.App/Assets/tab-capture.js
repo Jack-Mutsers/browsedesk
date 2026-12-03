@@ -173,12 +173,27 @@
         return /^https?:\/\//i.test(url ?? '');
     }
 
+    /** The URL the speakers can play: the station BrowseDesk's radio player names, else the element's own web address. */
+    function directUrlOf(media) {
+        if (isWebAddress(media.dataset?.directUrl)) {
+            return media.dataset.directUrl;
+        }
+
+        return isWebAddress(media.currentSrc) ? media.currentSrc : null;
+    }
+
+    /** A radio station: BrowseDesk's radio player, or an audio element playing an endless stream from a web address. */
+    function isLiveStation(media) {
+        return isWebAddress(media.dataset?.directUrl)
+            || (media instanceof HTMLAudioElement && isWebAddress(media.currentSrc) && media.duration === Infinity);
+    }
+
     /**
      * A player that plays a station straight from another server (no CORS) can't be captured. Then the speakers play
      * that URL themselves: BrowseDesk is told the URL, and later its changes (another station) and pause or play.
      */
     function startDirect(element) {
-        const state = { direct: true, element, url: element.currentSrc, paused: element.paused, lastPlaying: '' };
+        const state = { direct: true, element, url: directUrlOf(element) ?? element.currentSrc, paused: element.paused, lastPlaying: '' };
         current = state;
         state.followCheck = setInterval(() => {
             const media = mainMediaElement() ?? state.element;
@@ -187,7 +202,7 @@
             }
 
             state.element = media;
-            const url = isWebAddress(media.currentSrc) ? media.currentSrc : state.url;
+            const url = directUrlOf(media) ?? state.url;
             if (url !== state.url || media.paused !== state.paused) {
                 state.url = url;
                 state.paused = media.paused;
@@ -207,11 +222,17 @@
     }
 
     /** Starts capturing; with waitForMedia (after a page load) a page without media yet is fine: it is picked up when it appears. */
-    async function start(waitForMedia) {
+    async function start(waitForMedia, preferDirect) {
         stop();
         const element = mainMediaElement();
         if (!element && !waitForMedia) {
             throw noMedia();
+        }
+
+        // A live station the speakers can play themselves goes to them as its own URL: they keep playing it when
+        // BrowseDesk closes. (Not when it should sound on a device of this PC: that needs the captured sound.)
+        if (element && preferDirect && isLiveStation(element)) {
+            return startDirect(element);
         }
 
         if (element) {
@@ -255,10 +276,10 @@
     }
 
     window.__browseDeskCapture = {
-        start: () => start(false),
+        start: (preferDirect) => start(false, preferDirect === true),
 
         /** Starts again after a page load in the tab. */
-        restart: () => start(true),
+        restart: (preferDirect) => start(true, preferDirect === true),
 
         stop,
 
