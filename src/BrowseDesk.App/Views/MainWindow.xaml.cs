@@ -156,6 +156,11 @@ public partial class MainWindow : Window
             {
                 outputs.Local = LocalTarget.ThisPc;
             }
+
+            // A speaker another tab or app plays on is not ticked here: connecting this tab would take it away.
+            var inUse = tabs.Select(other => other.Source).OfType<AudioSource>().Append(radioSource).Append(spotifySource)
+                .OfType<AudioSource>().Where(source => source.IsConnected).SelectMany(source => source.ControlledSpeakers).ToHashSet();
+            outputs.Speakers.RemoveAll(inUse.Contains);
         }
 
         var tab = new BrowserTab { BlockYouTubeMixes = settings.BlockYouTubeMixes, Outputs = outputs };

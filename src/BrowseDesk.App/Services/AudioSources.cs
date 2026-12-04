@@ -55,6 +55,9 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
 
     /// <summary>A speaker was disconnected by hand.</summary>
     /// <summary>Unticked while it plays: the speaker plays on, and later actions no longer reach it.</summary>
+    /// <summary>The speakers this source plays on and controls (unticked, released ones are not counted).</summary>
+    public virtual IReadOnlyList<string> ControlledSpeakers => [];
+
     public virtual void Release(string speakerId) => Forget(speakerId);
 
     /// <summary>Ticked again while it still plays this source: later actions reach it again (it is not restarted).</summary>
@@ -180,6 +183,8 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
 
     public override void Reclaim(string speakerId) => streamer?.Reclaim(speakerId);
 
+    public override IReadOnlyList<string> ControlledSpeakers => streamer?.Speakers ?? [];
+
     public override async Task DisconnectAsync()
     {
         if (streamer is { } current)
@@ -241,6 +246,8 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
     public override void Release(string speakerId) => handover.Release(speakerId);
 
     public override void Reclaim(string speakerId) => handover.Add([speakerId]);
+
+    public override IReadOnlyList<string> ControlledSpeakers => stream is null ? [] : handover.Controlled;
 
     public override async Task<IReadOnlyList<CastResult>> ConnectAsync(IReadOnlyList<string> speakers, string local)
     {
