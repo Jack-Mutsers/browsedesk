@@ -100,6 +100,16 @@
             </DockPanel>
         </Border>
 
+        <!-- A downloaded update: it installs when BrowseDesk closes, or now with a restart. -->
+        <Border x:Name="UpdateBar" DockPanel.Dock="Top" Visibility="Collapsed" Margin="6,6,6,0" Padding="10,6" CornerRadius="4"
+                Background="{DynamicResource App.AccentSoft}" BorderBrush="{DynamicResource App.Accent}" BorderThickness="1">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Later" Click="OnUpdateLater" Padding="10,2" Margin="6,0,0,0" />
+                <Button DockPanel.Dock="Right" Content="Restart now" Click="OnUpdateNow" Padding="10,2" Margin="12,0,0,0" />
+                <TextBlock x:Name="UpdateText" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+        </Border>
+
         <Grid x:Name="TabRow" DockPanel.Dock="Top" Margin="6,6,6,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />

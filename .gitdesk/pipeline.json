@@ -1,0 +1,25 @@
+{
+  // BrowseDesk's pipeline, run by GitDesk on a developer PC (as for SqlDesk).
+  // A pull request's "Run checks locally" runs "test" and reports it as the "build" check.
+  // After a merge into main, "release" builds the next v0.1.n and publishes it with the installer and zip.
+  // Installed copies of BrowseDesk find that release on GitHub and update themselves (Services/Updater.cs): the
+  // installer's name must stay BrowseDesk-{version}-win-x64-setup.exe.
+  "check": "build",
+  "versionPrefix": "0.1",
+  "tagPrefix": "v",
+  "test": {
+    "run": "./build.ps1 -Version {version} -NoInstaller",
+    "timeoutMinutes": 30
+  },
+  "release": {
+    "branch": "main",
+    "run": "./build.ps1 -Version {version}",
+    "timeoutMinutes": 30,
+    "title": "BrowseDesk {version}",
+    "notes": "**Install:** download `BrowseDesk-{version}-win-x64-setup.exe` (per-user, no admin rights) or the portable zip. An installed BrowseDesk updates itself to new releases.\nBuilt and tested on a developer PC with GitDesk.",
+    "assets": [
+      "artifacts/installer/BrowseDesk-{version}-win-x64-setup.exe",
+      "artifacts/BrowseDesk-{version}-win-x64-portable.zip"
+    ]
+  }
+}

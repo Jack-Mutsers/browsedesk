@@ -10,6 +10,7 @@ using BrowseDesk.Core;
 using BrowseDesk.Core.MiniStream;
 using BrowseDesk.Core.Outputs;
 using BrowseDesk.Core.Radio;
+using BrowseDesk.Core.Updates;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 
@@ -29,6 +30,8 @@ public partial class MainWindow : Window
     private CoreWebView2Environment? environment;
     private readonly MiniDeskAudioClient audioClient = MiniDeskAudioClient.Create();
     private readonly RadioPlayer radioPlayer = new();
+    private Updater? updater;
+    private bool restartForUpdate;
     private readonly SpotifyMedia spotifyMedia = new();
     private readonly System.Windows.Threading.DispatcherTimer spotifyTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private TabSource? radioSource;
@@ -120,6 +123,11 @@ public partial class MainWindow : Window
             await new SmokeRun(this, smokeFolder, paths).RunAsync();
             return;
         }
+
+        // Updates from GitHub: looked for now and every six hours, installed when BrowseDesk closes.
+        updater = new Updater(UpdateClient.Create(), paths);
+        updater.ReadyChanged += () => Dispatcher.BeginInvoke(ShowUpdate);
+        updater.Start(() => settings.AutoUpdate);
 
         try
         {
@@ -645,8 +653,62 @@ public partial class MainWindow : Window
         };
         keepPlaying.Click += async (_, _) => await SetKeepYouTubePlayingAsync(keepPlaying.IsChecked);
         menu.Items.Add(keepPlaying);
+        menu.Items.Add(new Separator());
+        var autoUpdate = new MenuItem
+        {
+            Header = "Update automatically",
+            ToolTip = "Looks for new versions on GitHub and installs them when BrowseDesk closes",
+            IsCheckable = true,
+            IsChecked = settings.AutoUpdate,
+        };
+        autoUpdate.Click += (_, _) =>
+        {
+            settings.AutoUpdate = autoUpdate.IsChecked;
+            SaveSettings();
+            if (settings.AutoUpdate && updater is not null)
+            {
+                _ = updater.CheckAsync();
+            }
+        };
+        menu.Items.Add(autoUpdate);
+        menu.Items.Add(Command($"Check for updates (version {Updater.Current.ToString(3)})", async () =>
+        {
+            if (updater is null)
+            {
+                return;
+            }
+
+            var result = await updater.CheckAsync();
+            if (updater.Ready is null)
+            {
+                MessageBox.Show(this, result, "BrowseDesk", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }));
         menu.IsOpen = true;
     }
+
+    // ---- Updates --------------------------------------------------------------------------------------------------
+
+    private void ShowUpdate()
+    {
+        if (updater?.Ready is not { } ready)
+        {
+            UpdateBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        UpdateText.Text = $"BrowseDesk {ready.Release.Version.ToString(3)} is ready. It installs when you close BrowseDesk; your tabs come back.";
+        UpdateBar.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Installs the update now: BrowseDesk closes (stations on the speakers play on) and opens again on the new version.</summary>
+    private void OnUpdateNow(object sender, RoutedEventArgs e)
+    {
+        restartForUpdate = true;
+        Close();
+    }
+
+    private void OnUpdateLater(object sender, RoutedEventArgs e) => UpdateBar.Visibility = Visibility.Collapsed;
 
     // ---- Favorites ------------------------------------------------------------------------------------------------
 
@@ -905,7 +967,10 @@ public partial class MainWindow : Window
         SaveSettings();
         await Outputs.DisconnectEverythingAsync();
         radioPlayer.Dispose();
-        if (restartAfterClose)
+
+        // A downloaded update installs now (it waits until BrowseDesk has closed); "Restart now" opens it again after.
+        var updating = updater?.InstallOnExit(openAgain: restartForUpdate || restartAfterClose) == true;
+        if (restartAfterClose && !updating)
         {
             ThemeService.RestartAfterExit();
         }

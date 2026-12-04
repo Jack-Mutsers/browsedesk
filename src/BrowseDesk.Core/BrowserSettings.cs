@@ -48,6 +48,9 @@ public sealed class BrowserSettings
     /// <summary>Answer YouTube's "Video paused. Continue watching?" so a stream to the speakers keeps playing.</summary>
     public bool KeepYouTubePlaying { get; set; } = true;
 
+    /// <summary>Look for new versions on GitHub and install them when BrowseDesk closes (installed copies only).</summary>
+    public bool AutoUpdate { get; set; } = true;
+
     /// <summary>The app shown on the left: <see cref="BrowseDesk.Core.Outputs.AudioApps"/>.</summary>
     public string SelectedApp { get; set; } = BrowseDesk.Core.Outputs.AudioApps.Web;
 
