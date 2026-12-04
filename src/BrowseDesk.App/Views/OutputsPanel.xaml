@@ -43,8 +43,8 @@
                 <Button x:Name="Connect" Content="Connect" Click="OnConnect" Background="{DynamicResource App.Accent}" Foreground="White"
                         HorizontalAlignment="Stretch" ToolTip="Send it to the ticked speakers and the chosen output of this PC" />
                 <Button x:Name="Pause" Grid.Column="2" Content="Pause" Click="OnPause" Padding="12,4" />
-                <Button x:Name="DisconnectAll" Grid.Column="4" Content="Disconnect all" Click="OnDisconnectAll" Padding="12,4"
-                        ToolTip="Stop the speakers, and play it on this PC as usual again" />
+                <Button x:Name="DisconnectAll" Grid.Column="4" Content="Disconnect" Click="OnDisconnectAll" Padding="12,4"
+                        ToolTip="Stop the ticked speakers (unticked ones that still play are left alone), and play it on this PC as usual again" />
             </Grid>
             <TextBlock x:Name="Message" TextWrapping="Wrap" Margin="0,10,0,0" MinHeight="18" />
         </StackPanel>

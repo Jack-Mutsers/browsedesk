@@ -289,3 +289,57 @@ public class StationUrlTests
     public void StreamTheWorldServersBecomeTheRedirectAddress(string url, string expected) =>
         Assert.Equal(expected, BrowseDesk.Core.Radio.StationUrl.Stable(url));
 }
+
+public class SpeakerHandoverTests
+{
+    [Fact]
+    public void WithoutReleasedSpeakersTheWholeStreamStops()
+    {
+        var handover = new BrowseDesk.Core.MiniStream.SpeakerHandover();
+        handover.Add(["kantoor", "ontwerpers"]);
+
+        Assert.True(handover.PlanStop().WholeStream);
+    }
+
+    [Fact]
+    public void AnUntickedSpeakerPlaysOnAndOnlyTheTickedOnesStop()
+    {
+        var handover = new BrowseDesk.Core.MiniStream.SpeakerHandover();
+        handover.Add(["kantoor", "ontwerpers"]);
+
+        handover.Release("ontwerpers");
+        var plan = handover.PlanStop();
+
+        Assert.False(plan.WholeStream);
+        Assert.Equal(["kantoor"], plan.Speakers);
+        Assert.Equal(["kantoor"], handover.Controlled);
+        // The released speaker stays with the old stream: the next stop is the whole (new) stream again.
+        Assert.True(handover.PlanStop().WholeStream);
+    }
+
+    [Fact]
+    public void TickingAReleasedSpeakerAgainControlsItAgain()
+    {
+        var handover = new BrowseDesk.Core.MiniStream.SpeakerHandover();
+        handover.Add(["kantoor", "ontwerpers"]);
+        handover.Release("ontwerpers");
+
+        handover.Add(["ontwerpers"]);
+
+        Assert.Equal(["kantoor", "ontwerpers"], handover.Controlled);
+        Assert.True(handover.PlanStop().WholeStream);
+    }
+
+    [Fact]
+    public void AForgottenSpeakerIsNeitherControlledNorReleased()
+    {
+        var handover = new BrowseDesk.Core.MiniStream.SpeakerHandover();
+        handover.Add(["kantoor"]);
+        handover.Release("kantoor");
+
+        handover.Forget("kantoor");
+
+        Assert.Empty(handover.Controlled);
+        Assert.Empty(handover.Released);
+    }
+}

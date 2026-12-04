@@ -54,6 +54,14 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
     public abstract Task SetLocalAsync(string local);
 
     /// <summary>A speaker was disconnected by hand.</summary>
+    /// <summary>Unticked while it plays: the speaker plays on, and later actions no longer reach it.</summary>
+    public virtual void Release(string speakerId) => Forget(speakerId);
+
+    /// <summary>Ticked again while it still plays this source: later actions reach it again (it is not restarted).</summary>
+    public virtual void Reclaim(string speakerId)
+    {
+    }
+
     public virtual void Forget(string speakerId)
     {
     }
@@ -168,6 +176,10 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
 
     public override void Forget(string speakerId) => streamer?.Forget(speakerId);
 
+    public override void Release(string speakerId) => streamer?.Release(speakerId);
+
+    public override void Reclaim(string speakerId) => streamer?.Reclaim(speakerId);
+
     public override async Task DisconnectAsync()
     {
         if (streamer is { } current)
@@ -222,6 +234,14 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
 
     public SpotifyMedia Media => media;
 
+    private SpeakerHandover handover = new();
+
+    public override void Forget(string speakerId) => handover.Forget(speakerId);
+
+    public override void Release(string speakerId) => handover.Release(speakerId);
+
+    public override void Reclaim(string speakerId) => handover.Add([speakerId]);
+
     public override async Task<IReadOnlyList<CastResult>> ConnectAsync(IReadOnlyList<string> speakers, string local)
     {
         var app = await FindAsync();
@@ -231,6 +251,7 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
             stream ??= await Client.StartAppStreamAsync(app.ProcessId);
             IsConnected = true;
             results = await Client.CastAsync(stream.Id, speakers);
+            handover.Add(speakers);
         }
 
         await RouteAsync(app.ProcessId, local);
@@ -255,11 +276,25 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
             stream = null;
             try
             {
-                await Client.StopStreamAsync(current.Id);
+                var plan = handover.PlanStop();
+                if (plan.WholeStream)
+                {
+                    await Client.StopStreamAsync(current.Id);
+                }
+                else
+                {
+                    // A speaker unticked while it played keeps Spotify: only the ticked ones stop.
+                    foreach (var speaker in plan.Speakers)
+                    {
+                        await Client.StopSpeakerAsync(speaker);
+                    }
+                }
             }
             catch (MiniDeskAudioException)
             {
             }
+
+            handover = new();
         }
 
         if (routedTo is not null && routedProcess is { } process)
@@ -280,6 +315,7 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
     public override Task StreamEndedAsync()
     {
         stream = null;
+        handover = new();
         IsConnected = routedTo is not null;
 
         return Task.CompletedTask;

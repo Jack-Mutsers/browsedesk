@@ -51,6 +51,9 @@ public sealed class SpeakerItem(Speaker speaker) : INotifyPropertyChanged
     /// <summary>The app whose stream it plays.</summary>
     public BrowseDesk.App.Services.AudioSource? PlayingSource { get; set; }
 
+    /// <summary>It plays a stream of MiniDesk Audio that no source here controls any more (released, then a new station).</summary>
+    public bool PlaysReleasedStream { get; set; }
+
     /// <summary>The volume slider is being dragged: refreshes leave it alone.</summary>
     public bool IsDraggingVolume { get; set; }
 

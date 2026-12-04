@@ -280,6 +280,8 @@ public partial class OutputsPanel : UserControl
                 && item.Speaker.StreamId == running.Id
                 && streams.FirstOrDefault(stream => stream.Id == running.Id) is { } known
                 && status.MediaUrl == known.Url);
+            item.PlaysReleasedStream = item.PlayingSource is null && status.AppName is not null
+                && item.Speaker.StreamId is { } streamId && streams.Any(stream => stream.Id == streamId);
             item.State = status.AppName is null ? "Idle" : status.MediaTitle is null ? status.AppName : $"{status.AppName} · {status.MediaTitle}";
             item.Artist = status.MediaArtist;
         }
@@ -287,6 +289,7 @@ public partial class OutputsPanel : UserControl
         {
             item.IsReachable = false;
             item.PlayingSource = null;
+            item.PlaysReleasedStream = false;
             item.State = "Not reachable";
             item.Artist = null;
         }
@@ -297,7 +300,7 @@ public partial class OutputsPanel : UserControl
     {
         foreach (var item in speakers)
         {
-            item.PlaysAnyOfOurs = item.PlayingSource is not null;
+            item.PlaysAnyOfOurs = item.PlayingSource is not null || item.PlaysReleasedStream;
             item.PlaysOurStream = item.PlayingSource is not null && item.PlayingSource == source;
             if (item.PlayingSource is { } playing && streams.FirstOrDefault(stream => stream.Id == playing.Stream?.Id) is { } stream)
             {
@@ -425,6 +428,20 @@ public partial class OutputsPanel : UserControl
         if (source is null)
         {
             return;
+        }
+
+        // A speaker unticked while it plays this source is released: it plays on, and Pause, Disconnect or a new
+        // station from now on only reach the speakers that are still ticked.
+        if ((sender as FrameworkElement)?.DataContext is SpeakerItem { IsSelected: false } unticked && unticked.PlayingSource == source)
+        {
+            source.Release(unticked.Id);
+            unticked.PlayingSource = null;
+            ShowSpeakerStates();
+            Say($"{unticked.Name} plays on by itself; what you do here now only reaches the ticked speakers.", false);
+        }
+        else if ((sender as FrameworkElement)?.DataContext is SpeakerItem { IsSelected: true } ticked && ticked.PlayingSource == source)
+        {
+            source.Reclaim(ticked.Id);
         }
 
         Chosen(source).Speakers = [.. speakers.Where(item => item.IsSelected).Select(item => item.Id)];

@@ -23,7 +23,7 @@ public sealed class TabStreamer : IAsyncDisposable
     private readonly Task sender;
     private readonly bool wasMuted;
     private readonly SemaphoreSlim directGate = new(1, 1);
-    private string[] castTo = [];
+    private readonly SpeakerHandover handover = new();
     private string? directUrl;
     private bool disposed;
 
@@ -94,17 +94,23 @@ public sealed class TabStreamer : IAsyncDisposable
 
     public async Task<IReadOnlyList<CastResult>> CastAsync(IEnumerable<string> speakerIds)
     {
-        castTo = [.. castTo.Union(speakerIds)];
+        handover.Add(speakerIds);
 
         // A paused direct stream starts on the speakers when the page plays again.
         return Stream is { } stream ? await client.CastAsync(stream.Id, speakerIds) : [];
     }
 
     /// <summary>A speaker was disconnected by hand: a direct stream doesn't start it again on the next station.</summary>
-    public void Forget(string speakerId) => castTo = [.. castTo.Where(id => id != speakerId)];
+    public void Forget(string speakerId) => handover.Forget(speakerId);
+
+    /// <summary>The speaker was unticked while it plays: it plays on, and what this tab does next no longer reaches it.</summary>
+    public void Release(string speakerId) => handover.Release(speakerId);
+
+    /// <summary>Ticked again while it still plays this tab: it is controlled again, without starting it over.</summary>
+    public void Reclaim(string speakerId) => handover.Add([speakerId]);
 
     /// <summary>The speakers this tab was sent to.</summary>
-    public IReadOnlyList<string> Speakers => castTo;
+    public IReadOnlyList<string> Speakers => handover.Controlled;
 
     public void SetSilentHere(bool silentHere) => Tab.Core.IsMuted = silentHere || wasMuted;
 
@@ -198,9 +204,9 @@ public sealed class TabStreamer : IAsyncDisposable
             if (!paused && Stream is null)
             {
                 Stream = await client.StartDirectAsync(StationUrl.Stable(url), title, artist);
-                if (castTo.Length > 0)
+                if (handover.Controlled.Count > 0)
                 {
-                    await client.CastAsync(Stream.Id, castTo);
+                    await client.CastAsync(Stream.Id, handover.Controlled);
                 }
             }
         }
@@ -221,9 +227,26 @@ public sealed class TabStreamer : IAsyncDisposable
         }
 
         Stream = null;
+        var plan = handover.PlanStop();
         try
         {
-            await client.StopStreamAsync(stream.Id);
+            if (plan.WholeStream)
+            {
+                await client.StopStreamAsync(stream.Id);
+                return;
+            }
+
+            // A speaker that was unticked while it played keeps the stream: only the ticked ones (and this PC's output) stop.
+            foreach (var speaker in plan.Speakers)
+            {
+                await client.StopSpeakerAsync(speaker);
+            }
+
+            if (LocalOutput is { } local)
+            {
+                LocalOutput = null;
+                await client.StopLocalAsync(stream.Id, local);
+            }
         }
         catch (MiniDeskAudioException)
         {
