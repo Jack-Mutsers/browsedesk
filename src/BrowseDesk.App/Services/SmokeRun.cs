@@ -1,10 +1,13 @@
 using System.IO;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using BrowseDesk.App.Views;
 using BrowseDesk.Core;
+using BrowseDesk.Core.Outputs;
+using BrowseDesk.Core.Radio;
 using Microsoft.Web.WebView2.Core;
 
 namespace BrowseDesk.App.Services;
@@ -23,6 +26,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         {
             var tab = window.Current!;
             var site = WriteTestPage();
+
+            // Muted for the whole run, so the test tone never reaches the speakers or headphones of this PC.
+            tab.Core.IsMuted = true;
 
             // A file:// page counts as cross-origin for captureStream(); a virtual host is a normal origin.
             tab.Core.SetVirtualHostNameToFolderMapping("smoke.test", site, CoreWebView2HostResourceAccessKind.Allow);
@@ -44,8 +50,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
             result["pagePlaysAudio"] = tab.Core.IsDocumentPlayingAudio;
 
-            // Capture while the tab is muted: the capture must still get the full sound.
-            tab.Core.IsMuted = true;
+            // The tab is muted from the start (above): the capture must still get the full sound.
             using var capture = new TabCapture(tab.Core);
             var samples = new List<short>();
             capture.Pcm += pcm =>
@@ -58,13 +63,128 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             var info = await capture.StartAsync();
             await Task.Delay(3000);
             await capture.StopAsync();
-            tab.Core.IsMuted = false;
 
             var rms = samples.Count == 0 ? 0 : Math.Sqrt(samples.Average(sample => (double)sample * sample)) / short.MaxValue;
             result["captureSampleRate"] = info.SampleRate;
             result["captureTitle"] = info.Title;
             result["capturedSamples"] = samples.Count;
             result["captureRmsWhileMuted"] = Math.Round(rms, 4);
+
+            // The page's own volume (YouTube's slider and loudness normalisation) must not make the stream softer.
+            await tab.Core.ExecuteScriptAsync("document.getElementById('tone').volume = 0.25");
+            samples.Clear();
+            await capture.StartAsync();
+            await Task.Delay(2000);
+            await capture.StopAsync();
+            var quietRms = samples.Count == 0 ? 0 : Math.Sqrt(samples.Average(sample => (double)sample * sample)) / short.MaxValue;
+            result["captureRmsAtPageVolume25"] = Math.Round(quietRms, 4);
+            var keepsLevel = quietRms > rms * 0.8;
+            await tab.Core.ExecuteScriptAsync("document.getElementById('tone').volume = 1");
+
+            // A new video in the same player (YouTube's next video): the element gets another source mid-capture.
+            // Then the page swaps in a new element. The sound must keep coming without reconnecting.
+            samples.Clear();
+            await capture.StartAsync();
+            await Task.Delay(1000);
+            await tab.Core.ExecuteScriptAsync("(() => { const t = document.getElementById('tone'); t.src = 'tone2.wav'; t.play(); })()");
+            await Task.Delay(3000);
+            var afterNewSource = TailRms(samples);
+            await tab.Core.ExecuteScriptAsync("""
+                (() => {
+                    document.getElementById('tone').remove();
+                    const a = document.createElement('audio'); a.id = 'tone'; a.src = 'tone.wav'; a.loop = true;
+                    document.body.append(a); a.play();
+                })()
+                """);
+            await Task.Delay(3000);
+            var afterNewElement = TailRms(samples);
+            await capture.StopAsync();
+            result["captureRmsAfterNewSource"] = Math.Round(afterNewSource, 4);
+            result["captureRmsAfterNewElement"] = Math.Round(afterNewElement, 4);
+            var followsChanges = afterNewSource > 0.05 && afterNewElement > 0.05;
+
+            // A radio site: the player plays a station from another server without CORS, which can't be captured. The
+            // capture hands over the URL instead (the speakers play it themselves) and reports pause and a new station.
+            // A virtual host counts as same-origin for capture, so the "radio server" answers from here, without CORS.
+            tab.Core.AddWebResourceRequestedFilter("https://other.test/*", CoreWebView2WebResourceContext.Media);
+            tab.Core.WebResourceRequested += (_, e) =>
+            {
+                if (e.Request.Uri.StartsWith("https://other.test/", StringComparison.Ordinal))
+                {
+                    var file = Path.Combine(site, Path.GetFileName(new Uri(e.Request.Uri).AbsolutePath));
+                    e.Response = tab.Core.Environment.CreateWebResourceResponse(new MemoryStream(File.ReadAllBytes(file)), 200, "OK", "Content-Type: audio/wav");
+                }
+            };
+            loaded = new TaskCompletionSource<bool>();
+            tab.Navigate("https://smoke.test/radio.html");
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await Task.Delay(1500);
+            var directEvents = new List<string>();
+            capture.Direct += (url, paused, _, _) => directEvents.Add($"{url} {(paused ? "paused" : "playing")}");
+            var radio = await capture.StartAsync();
+            result["radioDirectUrl"] = radio.DirectUrl;
+            await tab.Core.ExecuteScriptAsync("document.getElementById('radio').pause()");
+            await Task.Delay(1500);
+            await tab.Core.ExecuteScriptAsync("(() => { const r = document.getElementById('radio'); r.src = 'https://other.test/tone2.wav'; r.play(); })()");
+            await Task.Delay(2000);
+            await capture.StopAsync();
+            result["radioEvents"] = directEvents.ToArray();
+            // A player that is never put in the page (SomaFM: document.createElement('audio') + hls.js): the media
+            // tracker remembers it, so it is captured like any other.
+            loaded = new TaskCompletionSource<bool>();
+            tab.Navigate("https://smoke.test/hidden.html");
+            await loaded.Task.WaitAsync(TimeSpan.FromSeconds(20));
+            await Task.Delay(1500);
+            samples.Clear();
+            await capture.StartAsync();
+            await Task.Delay(2500);
+            await capture.StopAsync();
+            var hiddenRms = TailRms(samples);
+            result["captureRmsHiddenPlayer"] = Math.Round(hiddenRms, 4);
+            var findsHiddenPlayer = hiddenRms > 0.05;
+
+            var playsRadioDirect = findsHiddenPlayer &&radio.DirectUrl == "https://other.test/tone.wav"
+                && directEvents.Contains("https://other.test/tone.wav paused")
+                && directEvents.Contains("https://other.test/tone2.wav playing");
+
+            // The radio app: a station on a "radio server" of this PC (no CORS, like most stations, and with the song on
+            // air in ICY metadata) plays through BrowseDesk's proxy in the hidden player. So it can be captured (not
+            // direct), its song is known, and it keeps playing while the web browser is shown. The player is muted.
+            var radioApp = await CheckRadioAppAsync(result);
+
+            // "Block YouTube Mixes" (on by default): a Mix link opens without it, also when YouTube moves on inside the
+            // page. A local page plays the part of www.youtube.com; nothing goes to the real YouTube.
+            var youtube = Path.Combine(folder, "youtube");
+            Directory.CreateDirectory(youtube);
+            File.WriteAllText(Path.Combine(youtube, "watch.html"), "<!doctype html><title>Fake YouTube</title><p>watch</p>");
+            tab.Core.SetVirtualHostNameToFolderMapping("www.youtube.com", youtube, CoreWebView2HostResourceAccessKind.Allow);
+            tab.Navigate("https://www.youtube.com/watch.html?v=abc&list=RDabc&start_radio=1");
+            await Task.Delay(2500);
+            result["mixLinkOpenedAs"] = tab.Core.Source;
+            await tab.Core.ExecuteScriptAsync("history.pushState({}, '', '/watch.html?v=def&list=RDdef&start_radio=1')");
+            await Task.Delay(2500);
+            result["mixInPageOpenedAs"] = tab.Core.Source;
+            var blocksMixes = (string)result["mixLinkOpenedAs"]! == "https://www.youtube.com/watch.html?v=abc"
+                && (string)result["mixInPageOpenedAs"]! == "https://www.youtube.com/watch.html?v=def";
+
+            // "Keep YouTube playing" (on by default): the "Continue watching?" dialog (one button, over a paused video) is
+            // answered; a real question with Cancel is left alone.
+            File.WriteAllText(Path.Combine(youtube, "still.html"), """
+                <!doctype html><title>Fake YouTube still watching</title>
+                <style>yt-confirm-dialog-renderer, div { display: block; }</style>
+                <video class="html5-main-video" muted></video>
+                <yt-confirm-dialog-renderer id="still"><p>Video paused. Continue watching?</p>
+                  <div id="confirm-button"><button onclick="window.answered = true">Yes</button></div></yt-confirm-dialog-renderer>
+                <yt-confirm-dialog-renderer id="remove"><p>Remove from playlist?</p>
+                  <div id="cancel-button"><button>Cancel</button></div>
+                  <div id="confirm-button"><button onclick="window.wronglyAnswered = true">Remove</button></div></yt-confirm-dialog-renderer>
+                """);
+            tab.Navigate("https://www.youtube.com/still.html");
+            await Task.Delay(3000);
+            var keepPlaying = await tab.Core.ExecuteScriptAsync("JSON.stringify({ answered: window.answered === true, wronglyAnswered: window.wronglyAnswered === true, lactFresh: Date.now() - (window._lact ?? 0) < 10000 })");
+            result["keepYouTubePlaying"] = keepPlaying;
+            var answersStillWatching = keepPlaying.Contains("\\\"answered\\\":true") && keepPlaying.Contains("\\\"wronglyAnswered\\\":false") && keepPlaying.Contains("\\\"lactFresh\\\":true");
+            tab.Core.ClearVirtualHostNameToFolderMapping("www.youtube.com");
 
             var profile = tab.Core.Profile;
             var test = await window.Extensions.AddFromPathAsync(profile, WriteTestExtension());
@@ -78,8 +198,28 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
             await Screenshot(tab.Core);
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02
-                && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!;
+            // The visit to the test page is in the history, and the history window shows it.
+            var visits = window.History.Search("smoke.test");
+            result["historyVisits"] = visits.Select(visit => $"{visit.Title} ({visit.Url})").ToArray();
+            var historyWindow = window.OpenHistory();
+            await Task.Delay(800);
+            SaveImage((FrameworkElement)historyWindow.Content, historyWindow, "history.png");
+            historyWindow.Close();
+            result["theme"] = ThemeService.IsDark ? "Dark" : "Light";
+            result["windowIcon"] = window.Icon is BitmapSource icon ? $"{icon.PixelWidth} px" : null;
+
+            // Closing the last tab keeps the app open with a new tab on the start page.
+            foreach (var open in window.OpenTabs.ToList())
+            {
+                await window.CloseTabAsync(open);
+            }
+
+            var lastTabReopens = window.IsLoaded && window.OpenTabs.Count == 1 && window.Current is not null;
+            result["lastTabReopens"] = lastTabReopens;
+
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching && lastTabReopens
+                && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
+                && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
         catch (Exception exception)
         {
@@ -92,16 +232,247 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         Application.Current.Shutdown();
     }
 
-    /// <summary>A page that plays a 440 Hz tone in a loop; returns its folder.</summary>
+    private async Task<bool> CheckRadioAppAsync(Dictionary<string, object?> result)
+    {
+        using var station = new SmokeStation(WriteToneBytes(440, seconds: 40), "Smoke Artist - Smoke Song");
+
+        window.SelectApp(AudioApps.Radio);
+        await Task.Delay(500);
+        result["radioAppShown"] = window.RadioView.IsVisible && !window.TabRow.IsVisible && !window.BrowserHost.IsVisible;
+        result["radioOutputChoices"] = window.Outputs.LocalChoices.Items.Cast<LocalChoice>().Select(choice => choice.Id).ToArray();
+
+        // The Outputs panel shows one type of output at a time, picked in its dropdown.
+        var googleFirst = window.Outputs.GoogleSection.IsVisible && !window.Outputs.LocalSection.IsVisible && window.Outputs.Scan.IsVisible && window.Outputs.NetworkButtons.IsVisible;
+        window.Outputs.ShowOutputType(OutputTypeItem.ThisPc);
+        await Task.Delay(300);
+        result["outputTypeSwitches"] = googleFirst && window.Outputs.LocalSection.IsVisible && !window.Outputs.GoogleSection.IsVisible
+            && !window.Outputs.Scan.IsVisible && !window.Outputs.NetworkButtons.IsVisible && ((OutputTypeItem)window.Outputs.OutputType.SelectedItem).Key == OutputTypeItem.ThisPc;
+
+        await window.RadioView.PlayAsync(new RadioStation("Smoke FM", station.Url, "NL", "test", "MP3", 128));
+        for (var i = 0; i < 100 && !(window.Radio.IsPlaying && window.Radio.Song is not null); i++)
+        {
+            await Task.Delay(100);
+        }
+
+        result["radioPlayerPlays"] = window.Radio.IsPlaying;
+        result["radioSong"] = window.Radio.Song;
+        result["radioPlayerMuted"] = window.Radio.Tab?.Core.IsMuted;
+        result["radioPlayerVisibility"] = await window.Radio.Tab!.Core.ExecuteScriptAsync("document.visibilityState");
+        SaveImage((FrameworkElement)window.Content, window, "radio.png");
+
+        var samples = new List<short>();
+        using var capture = new TabCapture(window.Radio.Tab!.Core);
+        capture.Pcm += pcm =>
+        {
+            for (var i = 0; i + 1 < pcm.Length; i += 2)
+            {
+                samples.Add(BitConverter.ToInt16(pcm, i));
+            }
+        };
+        var info = await capture.StartAsync();
+        await Task.Delay(2000);
+        var radioRms = TailRms(samples);
+
+        // Back to the web browser: the radio plays on in its hidden player.
+        window.SelectApp(AudioApps.Web);
+        await Task.Delay(2500);
+        var radioRmsBehindWeb = TailRms(samples);
+        await capture.StopAsync();
+
+        // To speakers (no device of this PC chosen) the station goes as its own URL, so they keep playing without BrowseDesk.
+        var toSpeakers = await capture.StartAsync(preferDirect: true);
+        await capture.StopAsync();
+        result["radioAppDirectToSpeakers"] = toSpeakers.DirectUrl == station.Url;
+        result["radioAppCaptured"] = info.DirectUrl is null;
+        result["radioAppTitle"] = $"{info.Title} / {info.Artist}";
+        result["radioAppCaptureRms"] = Math.Round(radioRms, 4);
+        result["radioAppCaptureRmsBehindWeb"] = Math.Round(radioRmsBehindWeb, 4);
+        result["webShownAgain"] = window.TabRow.IsVisible && !window.RadioView.IsVisible;
+
+        window.SelectApp(AudioApps.Spotify);
+        await Task.Delay(500);
+        result["spotifyOutputChoices"] = window.Outputs.LocalChoices.Items.Cast<LocalChoice>().Select(choice => choice.Id).ToArray();
+        SaveImage((FrameworkElement)window.Content, window, "spotify.png");
+        window.SelectApp(AudioApps.Web);
+        window.Radio.Stop();
+
+        window.Outputs.ShowOutputType(OutputTypeItem.Google);
+
+        // Every tab has its own outputs: the panel shows the selected tab's, and a new tab starts with the last used.
+        var first = window.Current!;
+        first.Outputs.Local = LocalTarget.Silent;
+        var second = await window.NewTabAsync("about:blank");
+        // ...except Silent here: a new tab sounds on this PC.
+        var lastLocal = window.Settings.OutputsFor(AudioApps.Web).Local;
+        var startsWithLastUsed = second.Outputs.Local == (lastLocal == LocalTarget.Silent ? LocalTarget.ThisPc : lastLocal);
+        second.Outputs.Local = LocalTarget.ThisPc;
+        window.Outputs.ShowOutputType(OutputTypeItem.ThisPc);
+        string? Checked() => window.Outputs.LocalChoices.Items.Cast<LocalChoice>().FirstOrDefault(choice => choice.IsChecked)?.Id;
+        window.Tabs.SelectedItem = first;
+        await Task.Delay(300);
+        var firstShows = Checked();
+        window.Tabs.SelectedItem = second;
+        await Task.Delay(300);
+        var secondShows = Checked();
+        window.Tabs.SelectedItem = first;
+        await Task.Delay(300);
+        result["tabOutputs"] = $"first {firstShows}, second {secondShows}, own source {first.Source != second.Source}, own outputs {first.Outputs != second.Outputs}";
+        var tabOutputs = startsWithLastUsed && firstShows == LocalTarget.Silent && secondShows == LocalTarget.ThisPc && first.Source != second.Source && first.Outputs != second.Outputs
+            && window.Outputs.Source == first.Source;
+
+        // "Silent here" mutes a tab at once, also without speakers; This PC makes it sound again.
+        second.Outputs.Local = LocalTarget.Silent;
+        await second.Source!.SetLocalAsync(LocalTarget.Silent);
+        var silentMutes = second.Core.IsMuted;
+        second.Outputs.Local = LocalTarget.ThisPc;
+        await second.Source.SetLocalAsync(LocalTarget.ThisPc);
+        var thisPcUnmutes = !second.Core.IsMuted;
+        result["silentHereMutesTab"] = silentMutes && thisPcUnmutes;
+        tabOutputs = tabOutputs && silentMutes && thisPcUnmutes;
+        await window.CloseTabAsync(second);
+        window.Outputs.ShowOutputType(OutputTypeItem.Google);
+
+        return tabOutputs && (bool)result["radioAppDirectToSpeakers"]! && (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]! && (bool)result["outputTypeSwitches"]!
+            && ((string[])result["radioOutputChoices"]!).SequenceEqual([LocalTarget.Silent, LocalTarget.ThisPc])
+            && ((string[])result["spotifyOutputChoices"]!).SequenceEqual([LocalTarget.ThisPc])
+            && window.Radio.Tab?.Core.IsMuted == true
+            && (string?)result["radioPlayerVisibility"] == "\"visible\""
+            && info.DirectUrl is null && radioRms > 0.05 && radioRmsBehindWeb > 0.05
+            && (string?)result["radioSong"] == "Smoke Artist - Smoke Song";
+    }
+
+    /// <summary>
+    /// A radio server on 127.0.0.1 for the smoke run: one WAV "stream" without a CORS header (as most stations), with the
+    /// song on air every 8 KB in ICY metadata when the player asks for it.
+    /// </summary>
+    private sealed class SmokeStation : IDisposable
+    {
+        private const int MetaInterval = 8192;
+        private readonly System.Net.Sockets.TcpListener listener = new(System.Net.IPAddress.Loopback, 0);
+        private readonly byte[] audio;
+        private readonly byte[] metadata;
+
+        public SmokeStation(byte[] audio, string song)
+        {
+            this.audio = audio;
+            var text = System.Text.Encoding.UTF8.GetBytes($"StreamTitle='{song}';");
+            var blocks = (text.Length + 15) / 16;
+            metadata = new byte[1 + (blocks * 16)];
+            metadata[0] = (byte)blocks;
+            text.CopyTo(metadata, 1);
+
+            listener.Start();
+            Url = $"http://127.0.0.1:{((System.Net.IPEndPoint)listener.LocalEndpoint).Port}/live";
+            _ = ServeAsync();
+        }
+
+        public string Url { get; }
+
+        public void Dispose() => listener.Stop();
+
+        private async Task ServeAsync()
+        {
+            while (true)
+            {
+                System.Net.Sockets.TcpClient client;
+                try
+                {
+                    client = await listener.AcceptTcpClientAsync();
+                }
+                catch (Exception exception) when (exception is System.Net.Sockets.SocketException or ObjectDisposedException)
+                {
+                    return;
+                }
+
+                _ = Task.Run(async () =>
+                {
+                    using (client)
+                    {
+                        try
+                        {
+                            var stream = client.GetStream();
+                            var request = new StringBuilder();
+                            var one = new byte[1];
+                            while (!request.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one) == 1)
+                            {
+                                request.Append((char)one[0]);
+                            }
+
+                            var icy = request.ToString().Contains("Icy-MetaData: 1", StringComparison.OrdinalIgnoreCase);
+                            var head = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nConnection: close\r\n" + (icy ? $"icy-metaint: {MetaInterval}\r\n" : string.Empty) + "\r\n";
+                            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(head));
+                            for (var offset = 0; offset < audio.Length; offset += MetaInterval)
+                            {
+                                await stream.WriteAsync(audio.AsMemory(offset, Math.Min(MetaInterval, audio.Length - offset)));
+                                if (icy)
+                                {
+                                    await stream.WriteAsync(metadata);
+                                }
+                            }
+                        }
+                        catch (Exception exception) when (exception is IOException or System.Net.Sockets.SocketException or ObjectDisposedException)
+                        {
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    /// <summary>RMS (0..1) of the last second of captured stereo 48 kHz samples.</summary>
+    private static double TailRms(List<short> samples)
+    {
+        var tail = samples.Skip(Math.Max(0, samples.Count - 96000)).ToList();
+        return tail.Count == 0 ? 0 : Math.Sqrt(tail.Average(sample => (double)sample * sample)) / short.MaxValue;
+    }
+
+    /// <summary>A page that plays a 440 Hz tone in a loop (tone2.wav is 660 Hz, for a source change); returns its folder.</summary>
     private string WriteTestPage()
     {
         var site = Path.Combine(folder, "site");
         Directory.CreateDirectory(site);
+        WriteTone(Path.Combine(site, "tone.wav"), 440);
+        WriteTone(Path.Combine(site, "tone2.wav"), 660);
 
+        var page = Path.Combine(site, "index.html");
+        File.WriteAllText(page, """
+            <!doctype html>
+            <title>BrowseDesk smoke test</title>
+            <h1>BrowseDesk smoke test</h1>
+            <audio id="tone" src="tone.wav" loop autoplay controls></audio>
+            <script>document.getElementById('tone').play();</script>
+            """);
+        File.WriteAllText(Path.Combine(site, "radio.html"), """
+            <!doctype html>
+            <title>BrowseDesk smoke radio</title>
+            <h1>Radio</h1>
+            <audio id="radio" src="https://other.test/tone.wav" loop autoplay controls></audio>
+            <script>document.getElementById('radio').play();</script>
+            """);
+        File.WriteAllText(Path.Combine(site, "hidden.html"), """
+            <!doctype html>
+            <title>BrowseDesk smoke hidden player</title>
+            <h1>A player outside the page</h1>
+            <script>
+                const player = document.createElement('audio');
+                player.src = 'tone.wav';
+                player.loop = true;
+                player.play();
+            </script>
+            """);
+
+        return site;
+    }
+
+    private static void WriteTone(string path, int frequency) => File.WriteAllBytes(path, WriteToneBytes(frequency, seconds: 2));
+
+    private static byte[] WriteToneBytes(int frequency, int seconds)
+    {
         const int rate = 48000;
-        using (var wav = new BinaryWriter(File.Create(Path.Combine(site, "tone.wav"))))
+        var bytes = new MemoryStream();
+        using (var wav = new BinaryWriter(bytes))
         {
-            const int samples = rate * 2;
+            var samples = rate * seconds;
             wav.Write("RIFF"u8);
             wav.Write(36 + samples * 2);
             wav.Write("WAVEfmt "u8);
@@ -116,20 +487,11 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             wav.Write(samples * 2);
             for (var i = 0; i < samples; i++)
             {
-                wav.Write((short)(Math.Sin(2 * Math.PI * 440 * i / rate) * 12000));
+                wav.Write((short)(Math.Sin(2 * Math.PI * frequency * i / rate) * 12000));
             }
         }
 
-        var page = Path.Combine(site, "index.html");
-        File.WriteAllText(page, """
-            <!doctype html>
-            <title>BrowseDesk smoke test</title>
-            <h1>BrowseDesk smoke test</h1>
-            <audio id="tone" src="tone.wav" loop autoplay controls></audio>
-            <script>document.getElementById('tone').play();</script>
-            """);
-
-        return site;
+        return bytes.ToArray();
     }
 
     private string WriteTestExtension()
@@ -156,13 +518,25 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, page);
         }
 
-        var content = (FrameworkElement)window.Content;
-        var dpi = VisualTreeHelper.GetDpi(window);
+        SaveImage((FrameworkElement)window.Content, window, "window.png");
+    }
+
+    /// <summary>Renders a window's content to a PNG (WebView2's own pixels are not included; see page.png for those).</summary>
+    private void SaveImage(FrameworkElement content, Window owner, string name)
+    {
+        var dpi = VisualTreeHelper.GetDpi(owner);
         var bitmap = new RenderTargetBitmap((int)(content.ActualWidth * dpi.DpiScaleX), (int)(content.ActualHeight * dpi.DpiScaleY), dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        var background = new DrawingVisual();
+        using (var context = background.RenderOpen())
+        {
+            context.DrawRectangle(owner.Background, null, new Rect(0, 0, content.ActualWidth, content.ActualHeight));
+        }
+
+        bitmap.Render(background);
         bitmap.Render(content);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
-        await using var file = File.Create(Path.Combine(folder, "window.png"));
+        using var file = File.Create(Path.Combine(folder, name));
         encoder.Save(file);
     }
 }

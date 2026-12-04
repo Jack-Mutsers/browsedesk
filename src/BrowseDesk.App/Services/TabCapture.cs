@@ -5,12 +5,14 @@ using Microsoft.Web.WebView2.Core;
 
 namespace BrowseDesk.App.Services;
 
-public sealed record CaptureInfo(int SampleRate, int Channels, string Title, string? Artist);
+/// <summary>What a capture start gives: the PCM format, or (<see cref="DirectUrl"/>) the URL of a station the speakers play themselves.</summary>
+public sealed record CaptureInfo(int SampleRate, int Channels, string Title, string? Artist, string? DirectUrl = null);
 
 /// <summary>
 /// Captures the sound of a tab's main video or audio element through Assets/tab-capture.js. The script sends 16-bit
 /// PCM and what plays as WebView2 web messages. A full page load in the tab ends the script, so the capture is
-/// started again once the new page has loaded (an in-page change, like YouTube's next video, needs nothing).
+/// started again once the new page has loaded, and picks up the page's video when it appears. In-page changes (YouTube's
+/// next video, a new player element) are followed by the script itself.
 /// </summary>
 public sealed class TabCapture : IDisposable
 {
@@ -24,6 +26,7 @@ public sealed class TabCapture : IDisposable
     private readonly Dictionary<int, TaskCompletionSource<JsonElement>> calls = [];
     private int nextCall;
     private bool active;
+    private bool preferDirect;
 
     public TabCapture(CoreWebView2 core)
     {
@@ -37,20 +40,34 @@ public sealed class TabCapture : IDisposable
 
     public event Action<string, string?>? NowPlaying;
 
+    /// <summary>
+    /// For a direct stream (<see cref="CaptureInfo.DirectUrl"/>): the page plays another station, or paused or played:
+    /// URL, paused, title, artist.
+    /// </summary>
+    public event Action<string, bool, string, string?>? Direct;
+
     /// <summary>The capture could not start again after the page changed.</summary>
     public event Action<string>? Failed;
 
-    public async Task<CaptureInfo> StartAsync()
+    /// <param name="preferDirect">A live station goes to the speakers as its own URL (they keep playing it without BrowseDesk).</param>
+    public async Task<CaptureInfo> StartAsync(bool preferDirect = false)
     {
-        var info = await CallAsync("start");
+        this.preferDirect = preferDirect;
+        var info = ToInfo(await CallAsync("start", preferDirect));
         active = true;
 
-        return new CaptureInfo(
-            info.GetProperty("sampleRate").GetInt32(),
-            info.GetProperty("channels").GetInt32(),
-            info.GetProperty("title").GetString() ?? "Browser tab",
-            info.TryGetProperty("artist", out var artist) && artist.ValueKind == JsonValueKind.String ? artist.GetString() : null);
+        return info;
     }
+
+    private static CaptureInfo ToInfo(JsonElement info) => new(
+        info.GetProperty("sampleRate").GetInt32(),
+        info.GetProperty("channels").GetInt32(),
+        info.GetProperty("title").GetString() is { Length: > 0 } title ? title : "Browser tab",
+        StringOrNull(info, "artist"),
+        StringOrNull(info, "direct"));
+
+    private static string? StringOrNull(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     public async Task<bool> TogglePauseAsync() => (await CallAsync("togglePause")).GetBoolean();
 
@@ -74,7 +91,7 @@ public sealed class TabCapture : IDisposable
     }
 
     /// <summary>Calls a method of the capture script (injecting it first) and waits for its result.</summary>
-    private async Task<JsonElement> CallAsync(string method)
+    private async Task<JsonElement> CallAsync(string method, bool argument = false)
     {
         await core.ExecuteScriptAsync(Script.Value);
         var id = ++nextCall;
@@ -82,7 +99,7 @@ public sealed class TabCapture : IDisposable
         calls[id] = result;
 
         await core.ExecuteScriptAsync($$"""
-            Promise.resolve().then(() => window.__browseDeskCapture.{{method}}()).then(
+            Promise.resolve().then(() => window.__browseDeskCapture.{{method}}({{(argument ? "true" : "false")}})).then(
                 (value) => window.chrome.webview.postMessage({ type: 'result', id: {{id}}, value: value ?? null }),
                 (error) => window.chrome.webview.postMessage({ type: 'result', id: {{id}}, error: String(error?.message ?? error) }));
             """);
@@ -124,6 +141,13 @@ public sealed class TabCapture : IDisposable
                     message.GetProperty("title").GetString() ?? string.Empty,
                     message.TryGetProperty("artist", out var artist) && artist.ValueKind == JsonValueKind.String ? artist.GetString() : null);
                 break;
+            case "direct" when active && StringOrNull(message, "url") is { } url:
+                Direct?.Invoke(
+                    url,
+                    message.TryGetProperty("paused", out var paused) && paused.ValueKind == JsonValueKind.True,
+                    StringOrNull(message, "title") ?? "Browser tab",
+                    StringOrNull(message, "artist"));
+                break;
             case "result" when message.TryGetProperty("id", out var id) && calls.TryGetValue(id.GetInt32(), out var call):
                 if (message.TryGetProperty("error", out var error))
                 {
@@ -147,7 +171,11 @@ public sealed class TabCapture : IDisposable
 
         try
         {
-            await CallAsync("start");
+            // A new page with a station that can't be captured: it goes to the speakers directly.
+            if (ToInfo(await CallAsync("restart", preferDirect)) is { DirectUrl: { } url } info)
+            {
+                Direct?.Invoke(url, false, info.Title, info.Artist);
+            }
         }
         catch (InvalidOperationException exception)
         {

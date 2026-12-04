@@ -18,6 +18,8 @@ public sealed class AppPaths(string root)
 
     public string Settings => Path.Combine(Root, "settings.json");
 
+    public string History => Path.Combine(Root, "history.json");
+
     public string Log => Path.Combine(Root, "browsedesk.log");
 
     public void Write(string message)

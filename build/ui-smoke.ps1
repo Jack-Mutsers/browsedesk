@@ -19,6 +19,7 @@
   .\build\ui-smoke.ps1 -Clean
 #>
 param(
+    [ValidateSet('Dark', 'Light', 'System')][string]$Theme = 'Dark',
     [switch]$SkipBuild,
     # Keep the browser profile of the run (to look at it).
     [switch]$Keep,
@@ -52,6 +53,16 @@ $exe = Join-Path $build 'BrowseDesk.exe'
 
 if (Test-Path $run) { Remove-Item $run -Recurse -Force }
 New-Item -ItemType Directory $run | Out-Null
+# The run starts with the chosen theme and a few favorites (settings.json in its own data folder).
+$themeNumber = @{ System = 0; Light = 1; Dark = 2 }[$Theme]
+New-Item -ItemType Directory (Join-Path $run 'data') | Out-Null
+@"
+{ "Theme": $themeNumber, "MiniStreamPanelOpen": true, "Favorites": [
+  { "Title": "YouTube", "Url": "https://www.youtube.com/" },
+  { "Title": "MiniDesk", "Url": "http://minidesk.test/" },
+  { "Title": "A favorite with a very long name that is cut off", "Url": "https://example.org/" }
+] }
+"@ | Set-Content -Encoding UTF8 (Join-Path $run 'data\settings.json')
 $started = Get-Date
 
 # ---- run on a hidden desktop --------------------------------------------------------------
