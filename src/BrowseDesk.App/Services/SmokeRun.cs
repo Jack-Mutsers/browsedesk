@@ -283,6 +283,19 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         result["radioPlayerVisibility"] = await window.Radio.Tab!.Core.ExecuteScriptAsync("document.visibilityState");
         SaveImage((FrameworkElement)window.Content, window, "radio.png");
 
+        // The menu bar is there in the radio app too (no address bar, so no ⋯ menu): its menus fill when they open.
+        var menuItems = new List<string>();
+        foreach (var menu in new[] { window.ViewMenu, window.YouTubeMenu, window.UpdatesMenu })
+        {
+            menu.IsSubmenuOpen = true;
+            await Task.Delay(300);
+            menuItems.Add($"{menu.Header}: {string.Join(", ", menu.Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header))}");
+            menu.IsSubmenuOpen = false;
+        }
+
+        result["menuBar"] = menuItems.ToArray();
+        result["menuBarShown"] = window.MenuBar.IsVisible;
+
         var samples = new List<short>();
         using var capture = new TabCapture(window.Radio.Tab!.Core);
         capture.Pcm += pcm =>
@@ -361,7 +374,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             && window.Radio.Tab?.Core.IsMuted == true
             && (string?)result["radioPlayerVisibility"] == "\"visible\""
             && info.DirectUrl is null && radioRms > 0.05 && radioRmsBehindWeb > 0.05
-            && (string?)result["radioSong"] == "Smoke Artist - Smoke Song";
+            && (string?)result["radioSong"] == "Smoke Artist - Smoke Song"
+            && window.MenuBar.IsVisible && menuItems.Count == 3 && menuItems.TrueForAll(line => !line.EndsWith(": "))
+            && menuItems[1].Contains("Skip YouTube repeats") && menuItems[2].Contains("Check for updates");
     }
 
     /// <summary>

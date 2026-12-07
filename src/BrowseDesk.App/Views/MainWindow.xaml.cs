@@ -619,9 +619,36 @@ public partial class MainWindow : Window
         return item;
     }
 
+    /// <summary>The ⋯ button on the address bar: every setting in one menu (the menu bar has the same in groups).</summary>
     private void OnSettings(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu { PlacementTarget = SettingsButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var item in ViewItems().Append(new Separator()).Concat(YouTubeItems()).Append(new Separator()).Concat(UpdateItems()))
+        {
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    /// <summary>The menu bar, shown in every app (Radio and Spotify have no address bar): filled each time a menu opens.</summary>
+    private void OnMenuBarOpened(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource != sender || sender is not MenuItem menu)
+        {
+            return;
+        }
+
+        menu.Items.Clear();
+        var items = menu == ViewMenu ? ViewItems() : menu == YouTubeMenu ? YouTubeItems() : UpdateItems();
+        foreach (var item in items)
+        {
+            menu.Items.Add(item);
+        }
+    }
+
+    private IEnumerable<Control> ViewItems()
+    {
         var theme = new MenuItem { Header = "Theme" };
         foreach (var (choice, label) in new[] { (ThemePreference.System, "System (follow Windows)"), (ThemePreference.Light, "Light"), (ThemePreference.Dark, "Dark") })
         {
@@ -630,13 +657,18 @@ public partial class MainWindow : Window
             theme.Items.Add(item);
         }
 
-        menu.Items.Add(theme);
-        menu.Items.Add(new Separator());
-        menu.Items.Add(new MenuItem { Header = "History", InputGestureText = "Ctrl+H" });
-        ((MenuItem)menu.Items[^1]).Click += (_, _) => ShowHistory();
+        yield return theme;
+        yield return new Separator();
+        var history = new MenuItem { Header = "History", InputGestureText = "Ctrl+H" };
+        history.Click += (_, _) => ShowHistory();
+        yield return history;
         var favoritesBar = new MenuItem { Header = "Show favorites bar", IsCheckable = true, IsChecked = settings.FavoritesBarVisible, InputGestureText = "Ctrl+Shift+B" };
         favoritesBar.Click += (_, _) => ToggleFavoritesBar();
-        menu.Items.Add(favoritesBar);
+        yield return favoritesBar;
+    }
+
+    private IEnumerable<Control> YouTubeItems()
+    {
         var mixes = new MenuItem
         {
             Header = "Block YouTube Mixes",
@@ -645,7 +677,7 @@ public partial class MainWindow : Window
             IsChecked = settings.BlockYouTubeMixes,
         };
         mixes.Click += (_, _) => SetBlockYouTubeMixes(mixes.IsChecked);
-        menu.Items.Add(mixes);
+        yield return mixes;
         var keepPlaying = new MenuItem
         {
             Header = "Keep YouTube playing",
@@ -654,7 +686,7 @@ public partial class MainWindow : Window
             IsChecked = settings.KeepYouTubePlaying,
         };
         keepPlaying.Click += async (_, _) => await SetKeepYouTubePlayingAsync(keepPlaying.IsChecked);
-        menu.Items.Add(keepPlaying);
+        yield return keepPlaying;
         var skipRepeats = new MenuItem
         {
             Header = "Skip YouTube repeats",
@@ -663,8 +695,11 @@ public partial class MainWindow : Window
             IsChecked = settings.SkipYouTubeRepeats,
         };
         skipRepeats.Click += async (_, _) => await SetSkipYouTubeRepeatsAsync(skipRepeats.IsChecked);
-        menu.Items.Add(skipRepeats);
-        menu.Items.Add(new Separator());
+        yield return skipRepeats;
+    }
+
+    private IEnumerable<Control> UpdateItems()
+    {
         var autoUpdate = new MenuItem
         {
             Header = "Update automatically",
@@ -681,8 +716,8 @@ public partial class MainWindow : Window
                 _ = updater.CheckAsync();
             }
         };
-        menu.Items.Add(autoUpdate);
-        menu.Items.Add(Command($"Check for updates (version {Updater.Current.ToString(3)})", async () =>
+        yield return autoUpdate;
+        yield return Command($"Check for updates (version {Updater.Current.ToString(3)})", async () =>
         {
             if (updater is null)
             {
@@ -694,8 +729,7 @@ public partial class MainWindow : Window
             {
                 MessageBox.Show(this, result, "BrowseDesk", MessageBoxButton.OK, MessageBoxImage.Information);
             }
-        }));
-        menu.IsOpen = true;
+        });
     }
 
     // ---- Updates --------------------------------------------------------------------------------------------------

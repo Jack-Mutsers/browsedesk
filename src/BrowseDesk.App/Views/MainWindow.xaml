@@ -52,6 +52,14 @@
     </Window.Resources>
 
     <DockPanel>
+        <!-- In every app (Radio and Spotify have no address bar with the ⋯ menu); the items are made when a menu opens. -->
+        <Border DockPanel.Dock="Top" Background="{DynamicResource App.Sidebar}" BorderBrush="{DynamicResource App.Border}" BorderThickness="0,0,0,1">
+            <Menu x:Name="MenuBar" Background="Transparent" Padding="4,0">
+                <MenuItem x:Name="ViewMenu" Header="_View" SubmenuOpened="OnMenuBarOpened"><Separator /></MenuItem>
+                <MenuItem x:Name="YouTubeMenu" Header="_YouTube" SubmenuOpened="OnMenuBarOpened"><Separator /></MenuItem>
+                <MenuItem x:Name="UpdatesMenu" Header="_Updates" SubmenuOpened="OnMenuBarOpened"><Separator /></MenuItem>
+            </Menu>
+        </Border>
         <Border x:Name="AppStrip" DockPanel.Dock="Left" Width="76" Background="{DynamicResource App.Sidebar}" BorderBrush="{DynamicResource App.Border}"
                 BorderThickness="0,0,1,0">
             <DockPanel Margin="0,6">
