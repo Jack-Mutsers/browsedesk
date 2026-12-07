@@ -180,6 +180,7 @@ public partial class MainWindow : Window
         await tab.InitializeAsync(environment!);
         tab.Core.Profile.PreferredColorScheme = ThemeService.ColorSchemeFor(settings.Theme);
         await tab.SetKeepYouTubePlayingAsync(settings.KeepYouTubePlaying);
+        await tab.SetSkipYouTubeRepeatsAsync(settings.SkipYouTubeRepeats);
 
         // A tab restored as "Silent here" is muted before its page can play.
         tab.Source.ApplySilence();
@@ -653,6 +654,15 @@ public partial class MainWindow : Window
         };
         keepPlaying.Click += async (_, _) => await SetKeepYouTubePlayingAsync(keepPlaying.IsChecked);
         menu.Items.Add(keepPlaying);
+        var skipRepeats = new MenuItem
+        {
+            Header = "Skip YouTube repeats",
+            ToolTip = "Long music videos that play their tracklist a second time move on to the next video where the songs start over",
+            IsCheckable = true,
+            IsChecked = settings.SkipYouTubeRepeats,
+        };
+        skipRepeats.Click += async (_, _) => await SetSkipYouTubeRepeatsAsync(skipRepeats.IsChecked);
+        menu.Items.Add(skipRepeats);
         menu.Items.Add(new Separator());
         var autoUpdate = new MenuItem
         {
@@ -761,6 +771,16 @@ public partial class MainWindow : Window
         foreach (var tab in tabs.ToList())
         {
             await tab.SetKeepYouTubePlayingAsync(keepPlaying);
+        }
+    }
+
+    private async Task SetSkipYouTubeRepeatsAsync(bool skip)
+    {
+        settings.SkipYouTubeRepeats = skip;
+        SaveSettings();
+        foreach (var tab in tabs.ToList())
+        {
+            await tab.SetSkipYouTubeRepeatsAsync(skip);
         }
     }
 

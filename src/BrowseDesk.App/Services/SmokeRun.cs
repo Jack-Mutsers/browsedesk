@@ -184,6 +184,29 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             var keepPlaying = await tab.Core.ExecuteScriptAsync("JSON.stringify({ answered: window.answered === true, wronglyAnswered: window.wronglyAnswered === true, lactFresh: Date.now() - (window._lact ?? 0) < 10000 })");
             result["keepYouTubePlaying"] = keepPlaying;
             var answersStillWatching = keepPlaying.Contains("\\\"answered\\\":true") && keepPlaying.Contains("\\\"wronglyAnswered\\\":false") && keepPlaying.Contains("\\\"lactFresh\\\":true");
+
+            // "Skip YouTube repeats" (on by default): a 4000 s video whose tracklist covers the first half moves to its end
+            // when playback reaches 2000 s. The player is a stand-in that only counts time; nothing plays.
+            File.WriteAllText(Path.Combine(youtube, "watch.html"), """
+                <!doctype html><title>Fake YouTube repeat</title>
+                <div id="movie_player"><video class="html5-main-video" muted></video></div>
+                <script>
+                  const tracks = Array.from({ length: 10 }, (_, i) => `${Math.floor(i * 190 / 60)}:${String(i * 190 % 60).padStart(2, '0')} Song ${i}`);
+                  const player = document.getElementById('movie_player');
+                  player.getPlayerResponse = () => ({ videoDetails: { videoId: 'rep', shortDescription: 'Tracklist\n' + tracks.join('\n') } });
+                  const video = player.querySelector('video');
+                  let time = 1990;
+                  Object.defineProperty(video, 'duration', { get: () => 4000 });
+                  Object.defineProperty(video, 'paused', { get: () => false });
+                  Object.defineProperty(video, 'currentTime', { get: () => time, set: value => { time = value; window.skippedTo = value; } });
+                  setInterval(() => { if (time < 3999) time += 1; }, 400);
+                </script>
+                """);
+            tab.Navigate("https://www.youtube.com/watch.html?v=rep");
+            await Task.Delay(8000);
+            var skipRepeats = await tab.Core.ExecuteScriptAsync("JSON.stringify({ repeatStart: window.__browseDeskRepeatStart ?? null, skippedTo: window.skippedTo ?? null })");
+            result["skipYouTubeRepeats"] = skipRepeats;
+            var skipsRepeats = skipRepeats.Contains("\\\"repeatStart\\\":2000") && skipRepeats.Contains("\\\"skippedTo\\\":4000");
             tab.Core.ClearVirtualHostNameToFolderMapping("www.youtube.com");
 
             var profile = tab.Core.Profile;
@@ -217,7 +240,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             var lastTabReopens = window.IsLoaded && window.OpenTabs.Count == 1 && window.Current is not null;
             result["lastTabReopens"] = lastTabReopens;
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching && lastTabReopens
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching && skipsRepeats && lastTabReopens
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
