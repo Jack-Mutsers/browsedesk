@@ -59,6 +59,7 @@ public partial class MainWindow : Window
         };
 
         InitializeComponent();
+        Title = AppVersion.AppName;
         Tabs.ItemsSource = tabs;
         FavoritesBar.ItemsSource = favorites;
         NoFavorites.Visibility = favorites.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -266,7 +267,7 @@ public partial class MainWindow : Window
     private void UpdateToolbar()
     {
         var tab = Current;
-        Title = tab is null ? "BrowseDesk" : $"{tab.Title} - BrowseDesk";
+        Title = tab is null ? AppVersion.AppName : $"{tab.Title} - {AppVersion.AppName}";
         if (!Address.IsKeyboardFocusWithin)
         {
             Address.Text = AddressInput.Display(tab?.Url);
