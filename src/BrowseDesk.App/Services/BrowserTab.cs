@@ -100,7 +100,28 @@ public sealed class BrowserTab : INotifyPropertyChanged
         }
     }
 
+    /// <summary>
+    /// "Skip YouTube repeats": a music video that plays its tracklist a second time moves on to the next video where
+    /// the songs start over (Assets/youtube-skip-repeats.js). On and off like <see cref="SetKeepYouTubePlayingAsync"/>.
+    /// </summary>
+    public async Task SetSkipYouTubeRepeatsAsync(bool skip)
+    {
+        if (skip && skipRepeatsScriptId is null)
+        {
+            skipRepeatsScriptId = await Core.AddScriptToExecuteOnDocumentCreatedAsync(SkipRepeatsScript.Value);
+            await Core.ExecuteScriptAsync("window.__browseDeskSkipRepeatsOff = false;\n" + SkipRepeatsScript.Value);
+        }
+        else if (!skip && skipRepeatsScriptId is not null)
+        {
+            Core.RemoveScriptToExecuteOnDocumentCreated(skipRepeatsScriptId);
+            skipRepeatsScriptId = null;
+            await Core.ExecuteScriptAsync("window.__browseDeskSkipRepeatsOff = true;");
+        }
+    }
+
     private static readonly Lazy<string> KeepPlayingScript = new(() => ReadAsset("youtube-keep-playing.js"));
+
+    private static readonly Lazy<string> SkipRepeatsScript = new(() => ReadAsset("youtube-skip-repeats.js"));
 
     private static readonly Lazy<string> MediaTrackerScript = new(() => ReadAsset("media-tracker.js"));
 
@@ -111,6 +132,7 @@ public sealed class BrowserTab : INotifyPropertyChanged
     }
 
     private string? keepPlayingScriptId;
+    private string? skipRepeatsScriptId;
 
     private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {
