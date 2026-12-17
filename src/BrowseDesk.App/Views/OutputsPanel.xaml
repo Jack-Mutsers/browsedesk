@@ -26,6 +26,11 @@
                            FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="8,0,0,0" />
             </DockPanel>
             <TextBlock x:Name="SourceTitle" Style="{StaticResource FitText}" Foreground="{DynamicResource App.TextMuted}" Margin="0,2,0,0" />
+            <!-- Always in reach, whichever outputs are shown: a phone rings, or something to discuss. -->
+            <ToggleButton x:Name="DampenAll" Margin="0,8,0,0" HorizontalAlignment="Stretch" IsEnabled="False" Click="OnDampenAll"
+                          ToolTip="Turn every Mini down to 15%; click again to put each back to the volume it had">
+                <TextBlock x:Name="DampenAllText" Text="Dempen" Style="{StaticResource FitText}" />
+            </ToggleButton>
             <Button x:Name="StartHelper" Content="Start MiniDesk Audio" Margin="0,8,0,0" Visibility="Collapsed" Click="OnStartHelper"
                     Background="{DynamicResource App.Accent}" Foreground="White" />
         </StackPanel>
@@ -93,6 +98,10 @@
                                         </Button>
                                         <TextBlock DockPanel.Dock="Right" Text="{Binding Volume, StringFormat={}{0:0}%}" Width="38" TextAlignment="Right"
                                                    VerticalAlignment="Center" Foreground="{DynamicResource App.TextMuted}" />
+                                        <ToggleButton DockPanel.Dock="Right" Content="Dempen" FontSize="12" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                      IsChecked="{Binding IsDampened, Mode=OneWay}" Click="OnDampenSpeaker"
+                                                      Visibility="{Binding CanDampen, Converter={StaticResource BoolToVisibility}}"
+                                                      ToolTip="Turn this Mini down to 15%; click again to put it back to the volume it had" />
                                         <Slider Minimum="0" Maximum="100" Value="{Binding Volume}" VerticalAlignment="Center" IsMoveToPointEnabled="True"
                                                 Thumb.DragStarted="OnVolumeDragStarted" Thumb.DragCompleted="OnVolumeDragCompleted"
                                                 PreviewMouseLeftButtonUp="OnVolumeClicked" AutomationProperties.Name="{Binding Name, StringFormat=Volume of {0}}" />

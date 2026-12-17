@@ -63,6 +63,9 @@ public sealed class BrowserSettings
     /// <summary>The type of output shown in the Outputs panel's dropdown ("google" or "this-pc").</summary>
     public string OutputsView { get; set; } = "google";
 
+    /// <summary>The speakers turned down with Dempen and the volume (0 to 1) each goes back to (see <see cref="MiniStream.VolumeDampener"/>).</summary>
+    public Dictionary<string, double> VolumesBeforeDampening { get; set; } = [];
+
     /// <summary>The radio stations kept as favourites, in their order.</summary>
     public List<Radio.RadioStation> RadioFavorites { get; set; } = [];
 
