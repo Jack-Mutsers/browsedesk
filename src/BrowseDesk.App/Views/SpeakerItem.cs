@@ -15,6 +15,7 @@ public sealed class SpeakerItem(Speaker speaker) : INotifyPropertyChanged
     private bool isReachable;
     private bool playsOurStream;
     private bool playsAnyOfOurs;
+    private bool isDampened;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -41,6 +42,12 @@ public sealed class SpeakerItem(Speaker speaker) : INotifyPropertyChanged
     public string MuteGlyph => Muted ? "" : "";
 
     public bool IsReachable { get => isReachable; set => Set(ref isReachable, value); }
+
+    /// <summary>Not for a group made in Google Home: its volume moves that of its members, so Dempen works on those.</summary>
+    public bool CanDampen => Speaker.Model != "Google Cast Group";
+
+    /// <summary>Turned down with Dempen; it goes back to the volume it had.</summary>
+    public bool IsDampened { get => isDampened; set => Set(ref isDampened, value); }
 
     /// <summary>It plays the stream of the app shown in the Outputs panel.</summary>
     public bool PlaysOurStream { get => playsOurStream; set => Set(ref playsOurStream, value); }

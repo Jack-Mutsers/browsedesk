@@ -35,6 +35,7 @@ public partial class OutputsPanel : UserControl
     private string outputsKey = string.Empty;
     private bool helperUp;
     private bool buildingChoices;
+    private VolumeDampener? dampener;
 
     public OutputsPanel()
     {
@@ -101,6 +102,9 @@ public partial class OutputsPanel : UserControl
         sourceFor = sourceOf;
         allSources = () => [.. everySource()];
         save = saveSettings;
+        dampener = new VolumeDampener(settings.VolumesBeforeDampening,
+            async speaker => (await client.SpeakerStatusAsync(speaker)).Volume,
+            (speaker, volume) => client.SetVolumeAsync(speaker, volume, null), save);
 
         ShowApp(settings.SelectedApp);
         ShowOutputType(settings.OutputsView);
@@ -374,6 +378,7 @@ public partial class OutputsPanel : UserControl
         Scan.IsEnabled = helperUp;
         Connect.IsEnabled = helperUp && source is { CanConnect: true } && chosen is not null
             && (speakers.Any(item => item.IsSelected) || LocalTarget.IsDevice(chosen.Local));
+        ShowDampened();
         Connect.Content = source?.IsConnected == true ? "Connect selected" : "Connect";
         Pause.IsEnabled = source is { CanConnect: true };
         DisconnectAll.IsEnabled = source?.IsConnected == true;
@@ -677,7 +682,7 @@ public partial class OutputsPanel : UserControl
         if ((sender as FrameworkElement)?.DataContext is SpeakerItem item)
         {
             item.IsDraggingVolume = false;
-            await SetVolumeAsync(item, item.Volume / 100, null);
+            await ChooseVolumeAsync(item);
         }
     }
 
@@ -685,8 +690,80 @@ public partial class OutputsPanel : UserControl
     {
         if ((sender as FrameworkElement)?.DataContext is SpeakerItem { IsDraggingVolume: false } item)
         {
-            await SetVolumeAsync(item, item.Volume / 100, null);
+            await ChooseVolumeAsync(item);
         }
+    }
+
+    /// <summary>A volume chosen with the slider ends Dempen for that speaker: the chosen volume stays.</summary>
+    private async Task ChooseVolumeAsync(SpeakerItem item)
+    {
+        dampener?.Forget(item.Id);
+        ShowDampened();
+        await SetVolumeAsync(item, item.Volume / 100, null);
+    }
+
+    /// <summary>The Minis Dempen works on: those that answer, without the groups (their members are turned down).</summary>
+    private List<SpeakerItem> DampenableSpeakers() => [.. speakers.Where(item => item is { CanDampen: true, IsReachable: true })];
+
+    private bool AllDampened(IEnumerable<SpeakerItem> items) => dampener?.AllDampened([.. items.Select(item => item.Id)]) == true;
+
+    private void ShowDampened()
+    {
+        foreach (var item in speakers)
+        {
+            item.IsDampened = dampener?.IsDampened(item.Id) == true;
+        }
+
+        var reachable = DampenableSpeakers();
+        var all = AllDampened(reachable);
+        DampenAll.IsEnabled = helperUp && reachable.Count > 0;
+        DampenAll.IsChecked = all;
+        DampenAllText.Text = all ? "Dempen is on · click to undo" : "Dempen";
+    }
+
+    private async void OnDampenAll(object sender, RoutedEventArgs e)
+    {
+        var reachable = DampenableSpeakers();
+        await DampenAsync(reachable, !AllDampened(reachable));
+    }
+
+    private async void OnDampenSpeaker(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleButton { DataContext: SpeakerItem item } button)
+        {
+            await DampenAsync([item], !item.IsDampened);
+
+            // The click flipped the button itself; show what really happened, also when nothing changed.
+            button.GetBindingExpression(ToggleButton.IsCheckedProperty)?.UpdateTarget();
+        }
+    }
+
+    private async Task DampenAsync(IReadOnlyList<SpeakerItem> items, bool dampened)
+    {
+        if (dampener is not { } volumes)
+        {
+            return;
+        }
+
+        // At the same time, and one that doesn't answer must not keep the others loud.
+        var failures = await Task.WhenAll(items.Select(async item =>
+        {
+            try
+            {
+                await volumes.SetAsync(item.Id, dampened);
+                return null;
+            }
+            catch (MiniDeskAudioException exception)
+            {
+                return $"{item.Name}: {exception.Message}";
+            }
+        }));
+        ShowDampened();
+        var failed = failures.OfType<string>().ToList();
+        Say(failed.Count > 0 ? string.Join(" ", failed)
+            : dampened ? "Dempen is on. Click it again to go back to how it was." : "Back to the volume from before.", failed.Count > 0);
+        await Task.WhenAll(items.Select(RefreshSpeakerAsync));
+        ShowSpeakerStates();
     }
 
     private async Task SetVolumeAsync(SpeakerItem item, double? level, bool? muted)

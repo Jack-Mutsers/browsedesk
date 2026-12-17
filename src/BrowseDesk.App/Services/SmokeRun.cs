@@ -240,7 +240,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             var lastTabReopens = window.IsLoaded && window.OpenTabs.Count == 1 && window.Current is not null;
             result["lastTabReopens"] = lastTabReopens;
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching && skipsRepeats && lastTabReopens
+            var dempen = await CheckDempenAsync(result);
+
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching && skipsRepeats && lastTabReopens && dempen
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
@@ -253,6 +255,42 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
         await File.WriteAllTextAsync(Path.Combine(folder, "result.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         Application.Current.Shutdown();
+    }
+
+    /// <summary>Dempen with its real buttons, on speakers that only exist in memory.</summary>
+    private async Task<bool> CheckDempenAsync(Dictionary<string, object?> result)
+    {
+        var fake = new SmokeSpeakers();
+        var settings = new BrowserSettings();
+        var panel = window.Outputs;
+        panel.Initialize(settings, fake.CreateClient(), _ => window.Current?.Source, () => window.OpenTabs.Select(tab => tab.Source), () => { });
+        await Task.Delay(1500);
+
+        static void Click(System.Windows.Controls.Primitives.ButtonBase button) =>
+            typeof(System.Windows.Controls.Primitives.ButtonBase).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(button, null);
+        static IEnumerable<DependencyObject> Inside(DependencyObject parent) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(parent))
+            .Select(index => VisualTreeHelper.GetChild(parent, index)).SelectMany(child => Inside(child).Prepend(child));
+        var own = Inside(panel.Speakers).OfType<System.Windows.Controls.Primitives.ToggleButton>()
+            .Where(button => button.Content as string == "Dempen").ToDictionary(button => ((SpeakerItem)button.DataContext).Id);
+
+        var startsOff = panel.DampenAll is { IsEnabled: true, IsChecked: false } && !own["group"].IsVisible && own["one"].IsVisible;
+
+        // One Mini on its own, then all: the one that is on already keeps the volume it goes back to.
+        Click(own["one"]);
+        await Task.Delay(500);
+        var oneOnly = fake.Volumes is { } now && now["one"] == 0.15 && now["two"] == 0.4 && own["one"].IsChecked == true && panel.DampenAll.IsChecked == false;
+        Click(panel.DampenAll);
+        await Task.Delay(500);
+        var all = fake.Volumes["one"] == 0.15 && fake.Volumes["two"] == 0.15 && own["two"].IsChecked == true && panel.DampenAll.IsChecked == true;
+        SaveImage((FrameworkElement)window.Content, window, "dempen.png");
+        Click(panel.DampenAll);
+        await Task.Delay(500);
+        var back = fake.Volumes["one"] == 0.62 && fake.Volumes["two"] == 0.4 && own["one"].IsChecked == false && panel.DampenAll.IsChecked == false
+            && settings.VolumesBeforeDampening.Count == 0;
+        SaveImage((FrameworkElement)window.Content, window, "dempen-off.png");
+
+        result["dempen"] = $"startsOff {startsOff}, oneOnly {oneOnly}, all {all}, back {back}, set on {string.Join(' ', fake.VolumeSetOn)}";
+        return startsOff && oneOnly && all && back && !fake.VolumeSetOn.Contains("group");
     }
 
     private async Task<bool> CheckRadioAppAsync(Dictionary<string, object?> result)
