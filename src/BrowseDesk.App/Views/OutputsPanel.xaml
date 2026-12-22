@@ -96,8 +96,17 @@
                                                 Background="Transparent" BorderThickness="0">
                                             <TextBlock Text="{Binding MuteGlyph}" FontFamily="{StaticResource IconFont}" FontSize="14" />
                                         </Button>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Volume, StringFormat={}{0:0}%}" Width="38" TextAlignment="Right"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource App.TextMuted}" />
+                                        <!-- The percentage opens quick choices; the slider stays for anything in between. -->
+                                        <Button DockPanel.Dock="Right" Click="OnVolumeMenu" Padding="2,1" MinWidth="0" Margin="2,0,0,0" VerticalAlignment="Center"
+                                                Background="Transparent" BorderThickness="0" ToolTip="Pick a volume"
+                                                AutomationProperties.Name="{Binding Name, StringFormat=Pick a volume for {0}}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Volume, StringFormat={}{0:0}%}" Width="34" TextAlignment="Right" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource App.TextMuted}" />
+                                                <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="3,1,0,0" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource App.TextMuted}" />
+                                            </StackPanel>
+                                        </Button>
                                         <ToggleButton DockPanel.Dock="Right" Content="Dempen" FontSize="12" Padding="6,1" Margin="6,0,0,0" VerticalAlignment="Center"
                                                       IsChecked="{Binding IsDampened, Mode=OneWay}" Click="OnDampenSpeaker"
                                                       Visibility="{Binding CanDampen, Converter={StaticResource BoolToVisibility}}"

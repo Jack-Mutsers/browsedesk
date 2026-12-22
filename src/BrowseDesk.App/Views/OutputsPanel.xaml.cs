@@ -694,7 +694,33 @@ public partial class OutputsPanel : UserControl
         }
     }
 
-    /// <summary>A volume chosen with the slider ends Dempen for that speaker: the chosen volume stays.</summary>
+    /// <summary>The volumes under a speaker's percentage, to pick in one click.</summary>
+    internal static readonly int[] QuickVolumes = [0, 5, 10, 15, 20, 25, 30, 35];
+
+    private void OnVolumeMenu(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: SpeakerItem item } button)
+        {
+            return;
+        }
+
+        var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+        foreach (var volume in QuickVolumes)
+        {
+            var choice = new MenuItem { Header = $"{volume}%", IsCheckable = true, IsChecked = Math.Round(item.Volume) == volume };
+            choice.Click += async (_, _) =>
+            {
+                item.Volume = volume;
+                await ChooseVolumeAsync(item);
+            };
+            menu.Items.Add(choice);
+        }
+
+        button.ContextMenu = menu;
+        menu.IsOpen = true;
+    }
+
+    /// <summary>A volume chosen with the slider or the quick choices ends Dempen for that speaker: the chosen volume stays.</summary>
     private async Task ChooseVolumeAsync(SpeakerItem item)
     {
         dampener?.Forget(item.Id);
