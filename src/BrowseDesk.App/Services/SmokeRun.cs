@@ -289,8 +289,25 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             && settings.VolumesBeforeDampening.Count == 0;
         SaveImage((FrameworkElement)window.Content, window, "dempen-off.png");
 
-        result["dempen"] = $"startsOff {startsOff}, oneOnly {oneOnly}, all {all}, back {back}, set on {string.Join(' ', fake.VolumeSetOn)}";
-        return startsOff && oneOnly && all && back && !fake.VolumeSetOn.Contains("group");
+        // The percentage opens the quick volumes; picking one sets it (and ends Dempen for that Mini).
+        Click(own["two"]);
+        await Task.Delay(500);
+        var percentage = Inside(panel.Speakers).OfType<System.Windows.Controls.Button>()
+            .First(button => button.DataContext is SpeakerItem { Id: "two" } && button.Content is System.Windows.Controls.StackPanel);
+        Click(percentage);
+        await Task.Delay(500);
+        var menu = percentage.ContextMenu;
+        var choices = menu?.Items.OfType<System.Windows.Controls.MenuItem>().ToList() ?? [];
+        var shows = menu?.IsOpen == true && choices.Select(choice => (string)choice.Header).SequenceEqual(OutputsPanel.QuickVolumes.Select(volume => $"{volume}%"))
+            && choices.Single(choice => choice.IsChecked).Header as string == "15%";
+        SaveImage((FrameworkElement)window.Content, window, "quick-volume.png");
+        typeof(System.Windows.Controls.MenuItem).GetMethod("OnClick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(choices.Single(choice => (string)choice.Header == "30%"), null);
+        menu!.IsOpen = false;
+        await Task.Delay(500);
+        var quick = shows && fake.Volumes["two"] == 0.3 && own["two"].IsChecked == false && settings.VolumesBeforeDampening.Count == 0;
+
+        result["dempen"] = $"startsOff {startsOff}, oneOnly {oneOnly}, all {all}, back {back}, quickVolume {quick}, set on {string.Join(' ', fake.VolumeSetOn)}";
+        return startsOff && oneOnly && all && back && quick && !fake.VolumeSetOn.Contains("group");
     }
 
     private async Task<bool> CheckRadioAppAsync(Dictionary<string, object?> result)
