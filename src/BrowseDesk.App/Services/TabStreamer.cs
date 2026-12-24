@@ -6,7 +6,7 @@ using BrowseDesk.Core.Outputs;
 namespace BrowseDesk.App.Services;
 
 /// <summary>
-/// Streams one tab to speakers: the tab's captured sound goes over an ingest connection to MiniDesk Audio, which
+/// Streams one tab to speakers: the tab's captured sound goes over an ingest connection to the audio engine, which
 /// serves it as an MP3 stream the speakers play. With "only on the speakers" the tab is muted on this PC through
 /// WebView2 (the capture is not affected, and the page cannot unmute it).
 ///
@@ -16,7 +16,7 @@ namespace BrowseDesk.App.Services;
 /// </summary>
 public sealed class TabStreamer : IAsyncDisposable
 {
-    private readonly MiniDeskAudioClient client;
+    private readonly AudioEngineClient client;
     private readonly TabCapture capture;
     private readonly IngestConnection? ingest;
     private readonly Channel<Func<Task>> outbox = Channel.CreateBounded<Func<Task>>(new BoundedChannelOptions(64) { FullMode = BoundedChannelFullMode.DropOldest });
@@ -27,7 +27,7 @@ public sealed class TabStreamer : IAsyncDisposable
     private string? directUrl;
     private bool disposed;
 
-    private TabStreamer(BrowserTab tab, MiniDeskAudioClient client, TabCapture capture, IngestConnection? ingest, HelperStream stream, string? directUrl)
+    private TabStreamer(BrowserTab tab, AudioEngineClient client, TabCapture capture, IngestConnection? ingest, EngineStream stream, string? directUrl)
     {
         Tab = tab;
         this.client = client;
@@ -51,15 +51,15 @@ public sealed class TabStreamer : IAsyncDisposable
 
     public BrowserTab Tab { get; }
 
-    /// <summary>The stream in MiniDesk Audio; null while a direct stream is paused (the speakers are stopped then).</summary>
-    public HelperStream? Stream { get; private set; }
+    /// <summary>The stream in the audio engine; null while a direct stream is paused (the speakers are stopped then).</summary>
+    public EngineStream? Stream { get; private set; }
 
     /// <summary>The speakers play the page's station themselves (it can't be captured).</summary>
     public bool IsDirect => ingest is null;
 
     /// <param name="silentHere">Mute the tab on this PC (the capture still gets its sound).</param>
     /// <param name="preferDirect">A live station goes to the speakers as its own URL, so they keep playing it without BrowseDesk.</param>
-    public static async Task<TabStreamer> StartAsync(BrowserTab tab, MiniDeskAudioClient client, bool silentHere, bool preferDirect = false)
+    public static async Task<TabStreamer> StartAsync(BrowserTab tab, AudioEngineClient client, bool silentHere, bool preferDirect = false)
     {
         var capture = new TabCapture(tab.Core);
         try
@@ -114,12 +114,12 @@ public sealed class TabStreamer : IAsyncDisposable
 
     public void SetSilentHere(bool silentHere) => Tab.Core.IsMuted = silentHere || wasMuted;
 
-    /// <summary>The output of this PC that MiniDesk Audio plays the stream on (a Bluetooth speaker), if any.</summary>
+    /// <summary>The output of this PC that the audio engine plays the stream on (a Bluetooth speaker), if any.</summary>
     public string? LocalOutput { get; private set; }
 
     /// <summary>
     /// Where the tab sounds on this PC (<see cref="LocalTarget"/>): silent, here as usual, or on another output such as a
-    /// Bluetooth speaker. Then the tab is muted and MiniDesk Audio plays the stream on that output (it connects a
+    /// Bluetooth speaker. Then the tab is muted and the audio engine plays the stream on that output (it connects a
     /// Bluetooth speaker first).
     /// </summary>
     public async Task SetLocalAsync(string local)
@@ -144,7 +144,7 @@ public sealed class TabStreamer : IAsyncDisposable
             {
                 await client.StopLocalAsync(stream.Id, previous);
             }
-            catch (MiniDeskAudioException)
+            catch (AudioEngineException)
             {
             }
         }
@@ -158,7 +158,7 @@ public sealed class TabStreamer : IAsyncDisposable
 
     public Task<bool> TogglePauseAsync() => capture.TogglePauseAsync();
 
-    /// <summary>Stops the capture and the stream (MiniDesk Audio stops its speakers); the tab sounds here again.</summary>
+    /// <summary>Stops the capture and the stream (the audio engine stops its speakers); the tab sounds here again.</summary>
     public async ValueTask DisposeAsync()
     {
         disposed = true;
@@ -210,7 +210,7 @@ public sealed class TabStreamer : IAsyncDisposable
                 }
             }
         }
-        catch (MiniDeskAudioException)
+        catch (AudioEngineException)
         {
         }
         finally
@@ -248,7 +248,7 @@ public sealed class TabStreamer : IAsyncDisposable
                 await client.StopLocalAsync(stream.Id, local);
             }
         }
-        catch (MiniDeskAudioException)
+        catch (AudioEngineException)
         {
         }
     }

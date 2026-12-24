@@ -5,8 +5,8 @@ using System.Text.Json;
 namespace BrowseDesk.Core.MiniStream;
 
 /// <summary>
-/// Carries a tab's sound to MiniDesk Audio: 16-bit PCM as binary WebSocket messages, and what plays as text
-/// messages ({"title","artist"}). MiniDesk Audio ends the stream when this connection closes.
+/// Carries a tab's sound to the audio engine: 16-bit PCM as binary WebSocket messages, and what plays as text
+/// messages ({"title","artist"}). The audio engine ends the stream when this connection closes.
 /// </summary>
 public sealed class IngestConnection : IAsyncDisposable
 {
@@ -27,7 +27,7 @@ public sealed class IngestConnection : IAsyncDisposable
     public Task SendPcmAsync(ReadOnlyMemory<byte> pcm, CancellationToken cancellationToken = default) =>
         SendAsync(pcm, WebSocketMessageType.Binary, cancellationToken);
 
-    /// <summary>Tells MiniDesk Audio what plays; does nothing when it hasn't changed.</summary>
+    /// <summary>Tells the audio engine what plays; does nothing when it hasn't changed.</summary>
     public Task SendNowPlayingAsync(string title, string? artist, CancellationToken cancellationToken = default)
     {
         var message = JsonSerializer.Serialize(new { title, artist });

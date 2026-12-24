@@ -1,9 +1,11 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/BrowseDesk.App/BrowseDesk.App.csproj" />
+    <Project Path="src/BrowseDesk.Audio/BrowseDesk.Audio.csproj" />
     <Project Path="src/BrowseDesk.Core/BrowseDesk.Core.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/BrowseDesk.Audio.Tests/BrowseDesk.Audio.Tests.csproj" />
     <Project Path="tests/BrowseDesk.Tests/BrowseDesk.Tests.csproj" />
   </Folder>
 </Solution>

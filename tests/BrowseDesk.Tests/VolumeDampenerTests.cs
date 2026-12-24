@@ -19,7 +19,7 @@ public class VolumeDampenerTests
 
         if (unreachable)
         {
-            throw new MiniDeskAudioException("Not reachable");
+            throw new AudioEngineException("Not reachable");
         }
 
         volumes[speaker] = volume;
@@ -83,8 +83,8 @@ public class VolumeDampenerTests
         var dampener = Create();
         await dampener.SetAsync("one", true);
         unreachable = true;
-        await Assert.ThrowsAsync<MiniDeskAudioException>(() => dampener.SetAsync("one", false));
-        await Assert.ThrowsAsync<MiniDeskAudioException>(() => dampener.SetAsync("two", true));
+        await Assert.ThrowsAsync<AudioEngineException>(() => dampener.SetAsync("one", false));
+        await Assert.ThrowsAsync<AudioEngineException>(() => dampener.SetAsync("two", true));
 
         Assert.True(dampener.IsDampened("one"));
         Assert.False(dampener.IsDampened("two"));

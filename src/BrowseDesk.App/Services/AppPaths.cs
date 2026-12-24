@@ -20,6 +20,9 @@ public sealed class AppPaths(string root)
 
     public string History => Path.Combine(Root, "history.json");
 
+    /// <summary>The audio engine's speakers and the stations they play by themselves.</summary>
+    public string Audio => Path.Combine(Root, "Audio");
+
     public string Log => Path.Combine(Root, "browsedesk.log");
 
     public void Write(string message)

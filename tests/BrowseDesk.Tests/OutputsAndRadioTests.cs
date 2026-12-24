@@ -225,12 +225,12 @@ public class IcyStreamTests
     public void ReadsLatin1Titles() => Assert.Equal("Beyoncé", IcyStream.ParseTitle(Encoding.Latin1.GetBytes("StreamTitle='Beyoncé';")));
 }
 
-public class MiniDeskAudioClientAppTests
+public class AudioEngineClientAppTests
 {
-    private static (MiniDeskAudioClient Client, FakeHttp Http) Create(Func<HttpRequestMessage, string?, HttpResponseMessage> answer)
+    private static (AudioEngineClient Client, FakeHttp Http) Create(Func<HttpRequestMessage, string?, HttpResponseMessage> answer)
     {
         var http = new FakeHttp(answer);
-        return (new MiniDeskAudioClient(new HttpClient(http) { BaseAddress = new Uri(MiniDeskAudioClient.DefaultAddress) }), http);
+        return (new AudioEngineClient(new HttpClient(http) { BaseAddress = new Uri("http://127.0.0.1:47802") }), http);
     }
 
     [Fact]

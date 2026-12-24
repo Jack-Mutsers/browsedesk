@@ -15,7 +15,8 @@ namespace BrowseDesk.App.Services;
 /// <summary>
 /// The hidden test run (build\ui-smoke.ps1 starts BrowseDesk on a desktop of its own): plays a test tone in a page,
 /// captures it while the tab is muted (as "only on the speakers" does), loads a test extension and uBlock Origin Lite,
-/// takes screenshots and writes result.json. It never talks to MiniDesk Audio or the speakers.
+/// takes screenshots and writes result.json. The audio engine runs on
+/// this PC only: nothing searches for the speakers or talks to them.
 /// </summary>
 public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 {
@@ -241,8 +242,9 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
             result["lastTabReopens"] = lastTabReopens;
 
             var dempen = await CheckDempenAsync(result);
+            var engine = await CheckAudioEngineAsync(result);
 
-            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching && skipsRepeats && lastTabReopens && dempen
+            result["ok"] = (bool)result["pageLoaded"]! && (bool)result["pagePlaysAudio"]! && rms > 0.02 && keepsLevel && followsChanges && playsRadioDirect && radioApp && blocksMixes && answersStillWatching && skipsRepeats && lastTabReopens && dempen && engine
                 && installed.Any(extension => extension.Name == "BrowseDesk smoke test") && (bool)result["uBlockLite"]!
                 && visits.Any(visit => visit.Title == "BrowseDesk smoke test") && result["windowIcon"] is not null;
         }
@@ -255,6 +257,37 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
 
         await File.WriteAllTextAsync(Path.Combine(folder, "result.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
         Application.Current.Shutdown();
+    }
+
+    /// <summary>
+    /// The audio engine inside BrowseDesk: starts, sees the outputs of this PC, and turns a tab's sound into an MP3 stream
+    /// (so its web server and MP3 encoder are in the build). It listens on 127.0.0.1 only and knows no speakers.
+    /// </summary>
+    private async Task<bool> CheckAudioEngineAsync(Dictionary<string, object?> result)
+    {
+        var engine = new BrowseDesk.Audio.AudioEngine(Path.Combine(folder, "audio"), onlyThisPc: true);
+        var client = BrowseDesk.Core.MiniStream.AudioEngineClient.Create(engine.Address, engine.Key);
+        var before = await client.IsRunningAsync();
+        await engine.StartAsync();
+        var speakers = await client.ScanAsync();
+        var outputs = await client.OutputsAsync();
+
+        var stream = await client.StartIngestAsync("Smoke", null, 48000, 2);
+        using var http = new System.Net.Http.HttpClient();
+        using var listening = await http.GetAsync(stream.Url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead);
+        await using var body = await listening.Content.ReadAsStreamAsync();
+        await using (var ingest = await BrowseDesk.Core.MiniStream.IngestConnection.ConnectAsync(stream.IngestUrl!))
+        {
+            await ingest.SendPcmAsync(new byte[48000 * 4 / 2]);
+            var start = new byte[2];
+            await body.ReadExactlyAsync(start).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+            result["engineMp3"] = start[0] == 0xFF && (start[1] & 0xE0) == 0xE0;
+        }
+
+        await engine.StopAsync();
+        var after = await client.IsRunningAsync();
+        result["audioEngine"] = $"before {before}, after {after}, speakers {speakers.Length}, outputs {outputs.Length}";
+        return !before && !after && speakers.Length == 0 && (bool)result["engineMp3"]!;
     }
 
     /// <summary>Dempen with its real buttons, on speakers that only exist in memory.</summary>
