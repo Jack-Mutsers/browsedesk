@@ -15,7 +15,7 @@ namespace BrowseDesk.App.Views;
 /// <summary>
 /// The outputs of the app chosen on the left (web browser, radio, Spotify): the Google speakers it streams to, and
 /// where it sounds on this PC (silent, here as usual, or another output such as a Bluetooth speaker). Each app has its
-/// own outputs and they can play at the same time. Talks to MiniDesk Audio on this PC.
+/// own outputs and they can play at the same time. Talks to the audio engine on this PC.
 /// </summary>
 public partial class OutputsPanel : UserControl
 {
@@ -24,16 +24,17 @@ public partial class OutputsPanel : UserControl
     private readonly OutputTypeItem googleType = new(OutputTypeItem.Google, "Google speakers");
     private readonly OutputTypeItem thisPcType = new(OutputTypeItem.ThisPc, "On this PC");
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromSeconds(4) };
-    private MiniDeskAudioClient client = MiniDeskAudioClient.Create();
+    private AudioEngineClient client = null!;
+    private Func<Task> startEngine = () => Task.CompletedTask;
     private BrowserSettings settings = new();
     private Action save = () => { };
     private Func<string, AudioSource?> sourceFor = _ => null;
     private Func<IReadOnlyList<AudioSource>> allSources = () => [];
     private AudioSource? source;
-    private IReadOnlyList<HelperStream> streams = [];
+    private IReadOnlyList<EngineStream> streams = [];
     private IReadOnlyList<AudioOutput> outputs = [];
     private string outputsKey = string.Empty;
-    private bool helperUp;
+    private bool engineUp;
     private bool buildingChoices;
     private VolumeDampener? dampener;
 
@@ -93,12 +94,14 @@ public partial class OutputsPanel : UserControl
 
     /// <param name="sourceOf">The source an app shows: for the web browser, the selected tab's.</param>
     /// <param name="everySource">Every source (each tab, the radio, Spotify): for the speakers' state and closing.</param>
-    /// <param name="connect">False in the smoke run: it must never reach MiniDesk Audio or the speakers.</param>
-    public void Initialize(BrowserSettings browserSettings, MiniDeskAudioClient audioClient, Func<string, AudioSource?> sourceOf,
-        Func<IEnumerable<AudioSource>> everySource, Action saveSettings, bool connect = true)
+    /// <param name="connect">False in the smoke run: it must never reach the speakers.</param>
+    /// <param name="start">Starts the audio engine (does nothing when it runs).</param>
+    public void Initialize(BrowserSettings browserSettings, AudioEngineClient audioClient, Func<string, AudioSource?> sourceOf,
+        Func<IEnumerable<AudioSource>> everySource, Action saveSettings, bool connect = true, Func<Task>? start = null)
     {
         settings = browserSettings;
         client = audioClient;
+        startEngine = start ?? startEngine;
         sourceFor = sourceOf;
         allSources = () => [.. everySource()];
         save = saveSettings;
@@ -114,7 +117,7 @@ public partial class OutputsPanel : UserControl
         }
         else
         {
-            HelperState.Text = "Off in test runs";
+            EngineState.Text = "Off in test runs";
             UpdateButtons();
         }
     }
@@ -184,24 +187,32 @@ public partial class OutputsPanel : UserControl
 
     private async Task StartAsync()
     {
-        if (!await client.IsRunningAsync())
+        await StartEngineAsync();
+        refreshTimer.Start();
+
+        if (engineUp && speakers.Count == 0)
         {
-            HelperState.Text = "Starting MiniDesk Audio…";
-            if (MiniDeskAudioLauncher.Launch())
-            {
-                for (var attempt = 0; attempt < 30 && !await client.IsRunningAsync(); attempt++)
-                {
-                    await Task.Delay(300);
-                }
-            }
+            OnScan(this, new RoutedEventArgs());
+        }
+    }
+
+    private async Task StartEngineAsync()
+    {
+        EngineState.Text = "Starting…";
+        string? problem = null;
+        try
+        {
+            await startEngine();
+        }
+        catch (Exception exception) when (exception is System.IO.IOException or InvalidOperationException or System.Net.Sockets.SocketException)
+        {
+            problem = "The audio engine could not start: " + exception.Message;
         }
 
         await RefreshAsync();
-        refreshTimer.Start();
-
-        if (helperUp && speakers.Count == 0)
+        if (problem is not null)
         {
-            OnScan(this, new RoutedEventArgs());
+            Say(problem, true);
         }
     }
 
@@ -212,7 +223,7 @@ public partial class OutputsPanel : UserControl
             var known = await client.SpeakersAsync();
             streams = await client.StreamsAsync();
             outputs = await client.OutputsAsync();
-            SetHelperUp(true);
+            SetEngineUp(true);
 
             var chosen = source is null ? [] : Chosen(source).Speakers;
             foreach (var speaker in known)
@@ -244,8 +255,8 @@ public partial class OutputsPanel : UserControl
                 BuildLocalChoices();
             }
 
-            // MiniDesk Audio ends a stream when its last speaker and output stop (also from MiniDesk's page).
-            // (A paused direct stream has no stream in MiniDesk Audio: it starts again when the page plays.)
+            // The audio engine ends a stream when its last speaker and output stop .
+            // (A paused direct stream has no stream in the audio engine: it starts again when the page plays.)
             foreach (var each in allSources())
             {
                 if (each.Stream is { } running && streams.All(stream => stream.Id != running.Id))
@@ -258,9 +269,9 @@ public partial class OutputsPanel : UserControl
                 }
             }
         }
-        catch (MiniDeskAudioException exception)
+        catch (AudioEngineException exception)
         {
-            SetHelperUp(false);
+            SetEngineUp(false);
             Say(exception.Message, true);
         }
 
@@ -289,7 +300,7 @@ public partial class OutputsPanel : UserControl
             item.State = status.AppName is null ? "Idle" : status.MediaTitle is null ? status.AppName : $"{status.AppName} · {status.MediaTitle}";
             item.Artist = status.MediaArtist;
         }
-        catch (MiniDeskAudioException)
+        catch (AudioEngineException)
         {
             item.IsReachable = false;
             item.PlayingSource = null;
@@ -344,10 +355,10 @@ public partial class OutputsPanel : UserControl
             {
                 localChoices.Add(new LocalChoice(output.Id, output.Name,
                     output.IsBluetooth ? (output.Connected ? "Bluetooth" : "Bluetooth · connects when chosen") : null,
-                    source.CanBeSilent ? "MiniDesk Audio plays it on this output; the app itself is silent here" : "Windows sends the app to this output"));
+                    source.CanBeSilent ? "BrowseDesk plays it on this output; the page itself is silent here" : "Windows sends the app to this output"));
             }
 
-            if (LocalTarget.IsDevice(chosen.Local) && localChoices.All(choice => choice.Id != chosen.Local) && helperUp)
+            if (LocalTarget.IsDevice(chosen.Local) && localChoices.All(choice => choice.Id != chosen.Local) && engineUp)
             {
                 localChoices.Add(new LocalChoice(chosen.Local, "An output that is not here now", "Paired before; turn it on or pair it again", null));
             }
@@ -363,20 +374,20 @@ public partial class OutputsPanel : UserControl
         }
     }
 
-    private void SetHelperUp(bool up)
+    private void SetEngineUp(bool up)
     {
-        helperUp = up;
-        HelperState.Text = up ? "● MiniDesk Audio" : "MiniDesk Audio not running";
-        HelperState.Foreground = (System.Windows.Media.Brush)FindResource(up ? "App.Success" : "App.Danger");
-        StartHelper.Visibility = up ? Visibility.Collapsed : Visibility.Visible;
+        engineUp = up;
+        EngineState.Text = up ? "● Ready" : "Audio engine not running";
+        EngineState.Foreground = (System.Windows.Media.Brush)FindResource(up ? "App.Success" : "App.Danger");
+        StartEngine.Visibility = up ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void UpdateButtons()
     {
         ShowSummaries();
         var chosen = source is null ? null : Chosen(source);
-        Scan.IsEnabled = helperUp;
-        Connect.IsEnabled = helperUp && source is { CanConnect: true } && chosen is not null
+        Scan.IsEnabled = engineUp;
+        Connect.IsEnabled = engineUp && source is { CanConnect: true } && chosen is not null
             && (speakers.Any(item => item.IsSelected) || LocalTarget.IsDevice(chosen.Local));
         ShowDampened();
         Connect.Content = source?.IsConnected == true ? "Connect selected" : "Connect";
@@ -390,21 +401,12 @@ public partial class OutputsPanel : UserControl
         Message.Foreground = (System.Windows.Media.Brush)FindResource(error ? "App.Danger" : "App.Success");
     }
 
-    private async void OnStartHelper(object sender, RoutedEventArgs e)
+    private async void OnStartEngine(object sender, RoutedEventArgs e)
     {
-        if (!MiniDeskAudioLauncher.Launch())
-        {
-            Say("MiniDesk Audio is not installed on this PC, or has never been started. Start it once; after that BrowseDesk starts it by itself.", true);
-            return;
-        }
-
-        Say("Starting MiniDesk Audio…", false);
-        for (var attempt = 0; attempt < 30 && !await client.IsRunningAsync(); attempt++)
-        {
-            await Task.Delay(300);
-        }
-
-        await RefreshAsync();
+        StartEngine.IsEnabled = false;
+        Say(string.Empty, false);
+        await StartEngineAsync();
+        StartEngine.IsEnabled = true;
     }
 
     private async void OnScan(object sender, RoutedEventArgs e)
@@ -417,14 +419,14 @@ public partial class OutputsPanel : UserControl
             Say($"Found {found.Length} speaker{(found.Length == 1 ? string.Empty : "s")}.", false);
             await RefreshAsync();
         }
-        catch (MiniDeskAudioException exception)
+        catch (AudioEngineException exception)
         {
             Say(exception.Message, true);
         }
         finally
         {
             Scan.Content = "Scan";
-            Scan.IsEnabled = helperUp;
+            Scan.IsEnabled = engineUp;
         }
     }
 
@@ -533,7 +535,7 @@ public partial class OutputsPanel : UserControl
         {
             if (!current.IsConnected)
             {
-                if (LocalTarget.IsDevice(choice.Id) && helperUp && current.CanConnect)
+                if (LocalTarget.IsDevice(choice.Id) && engineUp && current.CanConnect)
                 {
                     Say("Connecting…", false);
                     await ReleaseFromOthersAsync(current, [], choice.Id);
@@ -567,7 +569,7 @@ public partial class OutputsPanel : UserControl
                 _ => $"{current.Name} plays on {choice.Label} now.",
             }, false);
         }
-        catch (Exception exception) when (exception is MiniDeskAudioException or InvalidOperationException or System.Net.WebSockets.WebSocketException)
+        catch (Exception exception) when (exception is AudioEngineException or InvalidOperationException or System.Net.WebSockets.WebSocketException)
         {
             Say(exception.Message, true);
         }
@@ -603,7 +605,7 @@ public partial class OutputsPanel : UserControl
                     + (current.ConnectNote is { } note ? " " + note : string.Empty) + here,
                 failed.Count > 0);
         }
-        catch (Exception exception) when (exception is MiniDeskAudioException or InvalidOperationException or System.Net.WebSockets.WebSocketException)
+        catch (Exception exception) when (exception is AudioEngineException or InvalidOperationException or System.Net.WebSockets.WebSocketException)
         {
             Say(exception.Message, true);
         }
@@ -653,7 +655,7 @@ public partial class OutputsPanel : UserControl
             await client.StopSpeakerAsync(item.Id);
             Say($"{item.Name} disconnected.", false);
         }
-        catch (MiniDeskAudioException exception)
+        catch (AudioEngineException exception)
         {
             Say(exception.Message, true);
         }
@@ -742,7 +744,7 @@ public partial class OutputsPanel : UserControl
 
         var reachable = DampenableSpeakers();
         var all = AllDampened(reachable);
-        DampenAll.IsEnabled = helperUp && reachable.Count > 0;
+        DampenAll.IsEnabled = engineUp && reachable.Count > 0;
         DampenAll.IsChecked = all;
         DampenAllText.Text = all ? "Dempen is on · click to undo" : "Dempen";
     }
@@ -779,7 +781,7 @@ public partial class OutputsPanel : UserControl
                 await volumes.SetAsync(item.Id, dampened);
                 return null;
             }
-            catch (MiniDeskAudioException exception)
+            catch (AudioEngineException exception)
             {
                 return $"{item.Name}: {exception.Message}";
             }
@@ -800,7 +802,7 @@ public partial class OutputsPanel : UserControl
             item.Muted = status.Muted;
             item.Volume = Math.Round(status.Volume * 100);
         }
-        catch (MiniDeskAudioException exception)
+        catch (AudioEngineException exception)
         {
             Say(exception.Message, true);
         }

@@ -11,7 +11,7 @@
   BrowseDesk runs on a desktop of its own: its windows never show on your screen, never take the focus and get no
   taskbar button. The run plays a test tone in a page and captures it while the tab is muted (as MiniStream's
   "only on the speakers" does), loads a test extension and uBlock Origin Lite (from GitHub), and takes screenshots.
-  It never talks to MiniDesk Audio or the speakers. The profile is removed afterwards; -Clean removes everything.
+  The audio engine runs on this PC only; nothing reaches the speakers. The profile is removed afterwards; -Clean removes everything.
 
 .EXAMPLE
   .\build\ui-smoke.ps1

@@ -9,7 +9,7 @@ namespace BrowseDesk.App.Services;
 /// One app on BrowseDesk's left side (web browser, radio, Spotify) as the Outputs panel sees it: what it plays, and
 /// sending it to network speakers and to an output of this PC. Each app has its own outputs, and several can play at once.
 /// </summary>
-public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyChanged
+public abstract class AudioSource(AudioEngineClient client) : INotifyPropertyChanged
 {
     private bool isConnected;
 
@@ -33,8 +33,8 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
     /// <summary>Sent to speakers or to another output of this PC.</summary>
     public bool IsConnected { get => isConnected; protected set => Set(ref isConnected, value); }
 
-    /// <summary>The app's stream in MiniDesk Audio, if it has one now.</summary>
-    public abstract HelperStream? Stream { get; }
+    /// <summary>The app's stream in the audio engine, if it has one now.</summary>
+    public abstract EngineStream? Stream { get; }
 
     /// <summary>Outputs of its own (a browser tab); null: the app's outputs in the settings.</summary>
     public virtual AppOutputs? OwnOutputs => null;
@@ -45,7 +45,7 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
     /// <summary>The speakers play it on their own (a station's URL), so it is left playing when BrowseDesk closes.</summary>
     public virtual bool PlaysWithoutUs => false;
 
-    protected MiniDeskAudioClient Client { get; } = client;
+    protected AudioEngineClient Client { get; } = client;
 
     /// <summary>Sends the app to these speakers (added to the ones it plays on already) and to <paramref name="local"/>.</summary>
     public abstract Task<IReadOnlyList<CastResult>> ConnectAsync(IReadOnlyList<string> speakers, string local);
@@ -72,7 +72,7 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
     /// <summary>Stops sending: the speakers stop, and the app sounds on this PC as usual again.</summary>
     public abstract Task DisconnectAsync();
 
-    /// <summary>MiniDesk Audio ended the stream (its last speaker was disconnected, also from elsewhere).</summary>
+    /// <summary>The audio engine ended the stream (its last speaker was disconnected, also from elsewhere).</summary>
     public virtual Task StreamEndedAsync() => DisconnectAsync();
 
     /// <returns>True when it is paused now.</returns>
@@ -93,7 +93,7 @@ public abstract class AudioSource(MiniDeskAudioClient client) : INotifyPropertyC
 }
 
 /// <summary>A browser tab: one tab of the web browser (with outputs of its own), or the radio's player.</summary>
-public sealed class TabSource(string app, string name, Func<BrowserTab?> currentTab, Func<string> nowPlaying, MiniDeskAudioClient client, AppOutputs? outputs = null)
+public sealed class TabSource(string app, string name, Func<BrowserTab?> currentTab, Func<string> nowPlaying, AudioEngineClient client, AppOutputs? outputs = null)
     : AudioSource(client)
 {
     private TabStreamer? streamer;
@@ -108,7 +108,7 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
 
     public override bool CanConnect => currentTab() is not null;
 
-    public override HelperStream? Stream => streamer?.Stream;
+    public override EngineStream? Stream => streamer?.Stream;
 
     /// <summary>The tab that streams, if any.</summary>
     public BrowserTab? StreamingTab => streamer?.Tab;
@@ -215,13 +215,13 @@ public sealed class TabSource(string app, string name, Func<BrowserTab?> current
 }
 
 /// <summary>
-/// The Spotify app on this PC. To the speakers: MiniDesk Audio captures Spotify's sound (Windows process loopback). On
+/// The Spotify app on this PC. To the speakers: the audio engine captures Spotify's sound (Windows process loopback). On
 /// this PC: Spotify is sent to the chosen output as in the Windows volume mixer, and back to the default when it is
 /// disconnected or This PC is chosen again. It can't be silent here: Windows captures nothing from a muted app.
 /// </summary>
-public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client) : AudioSource(client)
+public sealed class SpotifySource(SpotifyMedia media, AudioEngineClient client) : AudioSource(client)
 {
-    private HelperStream? stream;
+    private EngineStream? stream;
     private int? routedProcess;
     private string? routedTo;
 
@@ -235,7 +235,7 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
 
     public override bool CanBeSilent => false;
 
-    public override HelperStream? Stream => stream;
+    public override EngineStream? Stream => stream;
 
     public SpotifyMedia Media => media;
 
@@ -297,7 +297,7 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
                     }
                 }
             }
-            catch (MiniDeskAudioException)
+            catch (AudioEngineException)
             {
             }
 
@@ -311,7 +311,7 @@ public sealed class SpotifySource(SpotifyMedia media, MiniDeskAudioClient client
             {
                 await Client.RouteAppAsync(process, null);
             }
-            catch (MiniDeskAudioException)
+            catch (AudioEngineException)
             {
             }
         }

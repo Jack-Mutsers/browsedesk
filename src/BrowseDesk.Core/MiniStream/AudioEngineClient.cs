@@ -8,7 +8,7 @@ public sealed record Speaker(string Id, string Name, string Model, string Host, 
 
 public sealed record SpeakerStatus(double Volume, bool Muted, string? AppId, string? AppName, string? MediaState, string? MediaTitle, string? MediaArtist, string? MediaUrl);
 
-public sealed record HelperStream(string Id, string Name, string? Title, string? Artist, string Url, string? IngestUrl, int Listeners, string[]? Speakers, string[]? LocalOutputs = null);
+public sealed record EngineStream(string Id, string Name, string? Title, string? Artist, string Url, string? IngestUrl, int Listeners, string[]? Speakers, string[]? LocalOutputs = null);
 
 /// <summary>An app with sound on this PC (the root of its process tree).</summary>
 public sealed record AudioApp(int ProcessId, string Name, string Title, bool Playing, string? OutputId);
@@ -18,25 +18,24 @@ public sealed record AudioOutput(string Id, string Name, bool IsBluetooth, bool 
 
 public sealed record CastResult(string Id, bool Ok, string? Message);
 
-public class MiniDeskAudioException(string message) : Exception(message);
+public class AudioEngineException(string message) : Exception(message);
 
 /// <summary>
-/// Client for MiniDesk Audio, the helper on this PC that finds the speakers, plays streams on them and turns a tab's
-/// sound into a stream (the same API the MiniStream extension uses). Only listens on 127.0.0.1 and wants the
-/// X-MiniDesk header.
+/// Client for BrowseDesk's own audio engine (BrowseDesk.Audio), which finds the speakers, plays streams on them and turns
+/// a tab's sound into a stream. It only listens on 127.0.0.1 and wants the key of this run in the X-BrowseDesk header.
 /// </summary>
-public sealed class MiniDeskAudioClient(HttpClient http)
+public sealed class AudioEngineClient(HttpClient http)
 {
-    public const string DefaultAddress = "http://127.0.0.1:47802";
+    public const string KeyHeader = "X-BrowseDesk";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    public static MiniDeskAudioClient Create(string address = DefaultAddress)
+    public static AudioEngineClient Create(string address, string key)
     {
         var http = new HttpClient { BaseAddress = new Uri(address), Timeout = TimeSpan.FromSeconds(20) };
-        http.DefaultRequestHeaders.Add("X-MiniDesk", "1");
+        http.DefaultRequestHeaders.Add(KeyHeader, key);
 
-        return new MiniDeskAudioClient(http);
+        return new AudioEngineClient(http);
     }
 
     public async Task<bool> IsRunningAsync(CancellationToken cancellationToken = default)
@@ -46,13 +45,13 @@ public sealed class MiniDeskAudioClient(HttpClient http)
             await SendAsync<JsonElement>(HttpMethod.Get, "/status", null, cancellationToken);
             return true;
         }
-        catch (MiniDeskAudioException)
+        catch (AudioEngineException)
         {
             return false;
         }
     }
 
-    public async Task<IReadOnlyList<HelperStream>> StreamsAsync(CancellationToken cancellationToken = default) =>
+    public async Task<IReadOnlyList<EngineStream>> StreamsAsync(CancellationToken cancellationToken = default) =>
         (await SendAsync<StatusResponse>(HttpMethod.Get, "/status", null, cancellationToken)).Streams;
 
     public Task<Speaker[]> SpeakersAsync(CancellationToken cancellationToken = default) =>
@@ -70,8 +69,8 @@ public sealed class MiniDeskAudioClient(HttpClient http)
     public Task StopSpeakerAsync(string id, CancellationToken cancellationToken = default) =>
         SendAsync<JsonElement?>(HttpMethod.Post, $"/speakers/{Uri.EscapeDataString(id)}/stop", null, cancellationToken);
 
-    public Task<HelperStream> StartIngestAsync(string name, string? artist, int sampleRate, int channels, CancellationToken cancellationToken = default) =>
-        SendAsync<HelperStream>(HttpMethod.Post, "/ingest", new { name, artist, sampleRate, channels }, cancellationToken);
+    public Task<EngineStream> StartIngestAsync(string name, string? artist, int sampleRate, int channels, CancellationToken cancellationToken = default) =>
+        SendAsync<EngineStream>(HttpMethod.Post, "/ingest", new { name, artist, sampleRate, channels }, cancellationToken);
 
     public Task<AudioApp[]> AppsAsync(CancellationToken cancellationToken = default) =>
         SendAsync<AudioApp[]>(HttpMethod.Get, "/apps", null, cancellationToken);
@@ -88,19 +87,19 @@ public sealed class MiniDeskAudioClient(HttpClient http)
         SendAsync<JsonElement>(HttpMethod.Post, "/outputs/connect", new { outputId }, cancellationToken);
 
     /// <summary>A stream of an app's sound (captured by Windows), to cast to speakers.</summary>
-    public Task<HelperStream> StartAppStreamAsync(int processId, CancellationToken cancellationToken = default) =>
-        SendAsync<HelperStream>(HttpMethod.Post, "/streams", new { processId }, cancellationToken);
+    public Task<EngineStream> StartAppStreamAsync(int processId, CancellationToken cancellationToken = default) =>
+        SendAsync<EngineStream>(HttpMethod.Post, "/streams", new { processId }, cancellationToken);
 
     /// <summary>Plays a tab stream on an output of this PC as well (a Bluetooth speaker, headphones).</summary>
-    public Task<HelperStream> PlayLocalAsync(string streamId, string outputId, CancellationToken cancellationToken = default) =>
-        SendAsync<HelperStream>(HttpMethod.Post, $"/streams/{Uri.EscapeDataString(streamId)}/local", new { outputId }, cancellationToken);
+    public Task<EngineStream> PlayLocalAsync(string streamId, string outputId, CancellationToken cancellationToken = default) =>
+        SendAsync<EngineStream>(HttpMethod.Post, $"/streams/{Uri.EscapeDataString(streamId)}/local", new { outputId }, cancellationToken);
 
-    public Task<HelperStream> StopLocalAsync(string streamId, string outputId, CancellationToken cancellationToken = default) =>
-        SendAsync<HelperStream>(HttpMethod.Delete, $"/streams/{Uri.EscapeDataString(streamId)}/local/{Uri.EscapeDataString(outputId)}", null, cancellationToken);
+    public Task<EngineStream> StopLocalAsync(string streamId, string outputId, CancellationToken cancellationToken = default) =>
+        SendAsync<EngineStream>(HttpMethod.Delete, $"/streams/{Uri.EscapeDataString(streamId)}/local/{Uri.EscapeDataString(outputId)}", null, cancellationToken);
 
     /// <summary>A direct stream: the speakers play <paramref name="url"/> themselves (a station that can't be captured).</summary>
-    public Task<HelperStream> StartDirectAsync(string url, string name, string? artist, CancellationToken cancellationToken = default) =>
-        SendAsync<HelperStream>(HttpMethod.Post, "/streams/url", new { url, name, artist }, cancellationToken);
+    public Task<EngineStream> StartDirectAsync(string url, string name, string? artist, CancellationToken cancellationToken = default) =>
+        SendAsync<EngineStream>(HttpMethod.Post, "/streams/url", new { url, name, artist }, cancellationToken);
 
     public async Task<IReadOnlyList<CastResult>> CastAsync(string streamId, IEnumerable<string> speakerIds, CancellationToken cancellationToken = default) =>
         (await SendAsync<CastResponse>(HttpMethod.Post, $"/streams/{Uri.EscapeDataString(streamId)}/cast", new { speakerIds = speakerIds.ToArray() }, cancellationToken)).Results;
@@ -123,11 +122,11 @@ public sealed class MiniDeskAudioClient(HttpClient http)
         }
         catch (HttpRequestException)
         {
-            throw new MiniDeskAudioException("MiniDesk Audio is not running on this PC.");
+            throw new AudioEngineException("The audio engine of BrowseDesk is not running.");
         }
         catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new MiniDeskAudioException("MiniDesk Audio did not answer in time.");
+            throw new AudioEngineException("The audio engine did not answer in time.");
         }
 
         using (response)
@@ -143,7 +142,7 @@ public sealed class MiniDeskAudioClient(HttpClient http)
                 {
                 }
 
-                throw new MiniDeskAudioException(message ?? $"MiniDesk Audio answered {(int)response.StatusCode}.");
+                throw new AudioEngineException(message ?? $"The audio engine answered {(int)response.StatusCode}.");
             }
 
             if (response.StatusCode == System.Net.HttpStatusCode.NoContent)
@@ -155,7 +154,7 @@ public sealed class MiniDeskAudioClient(HttpClient http)
         }
     }
 
-    private sealed record StatusResponse(HelperStream[] Streams);
+    private sealed record StatusResponse(EngineStream[] Streams);
 
     // Written with OutputId even when null: null routes the app back to the Windows default.
     private sealed record RouteBody([property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? OutputId);

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using BrowseDesk.App.Services;
+using BrowseDesk.Audio;
 using BrowseDesk.Core;
 using BrowseDesk.Core.MiniStream;
 using BrowseDesk.Core.Outputs;
@@ -28,7 +29,8 @@ public partial class MainWindow : Window
     private readonly HistoryStore history;
     private HistoryWindow? historyWindow;
     private CoreWebView2Environment? environment;
-    private readonly MiniDeskAudioClient audioClient = MiniDeskAudioClient.Create();
+    private readonly AudioEngine audioEngine;
+    private readonly AudioEngineClient audioClient;
     private readonly RadioPlayer radioPlayer = new();
     private Updater? updater;
     private bool restartForUpdate;
@@ -46,6 +48,8 @@ public partial class MainWindow : Window
         this.settings = settings;
         this.smokeFolder = smokeFolder;
         this.startUrls = startUrls;
+        audioEngine = new AudioEngine(paths.Audio);
+        audioClient = AudioEngineClient.Create(audioEngine.Address, audioEngine.Key);
         extensions = new ExtensionManager(paths, new HttpClient { Timeout = TimeSpan.FromMinutes(2) });
 
         history = new HistoryStore(paths.History);
@@ -390,7 +394,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// The apps on the left (web browser, radio, Spotify), each with its own outputs on the right. In the smoke run
-    /// nothing reaches MiniDesk Audio, the speakers or the station directory.
+    /// nothing reaches the audio engine, the speakers or the station directory.
     /// </summary>
     private void StartApps()
     {
@@ -413,7 +417,8 @@ public partial class MainWindow : Window
             },
             () => tabs.Select(tab => tab.Source).OfType<AudioSource>().Append(radioSource).Append(spotifySource),
             SaveSettings,
-            connect);
+            connect,
+            audioEngine.StartAsync);
         RadioView.Initialize(settings, SaveSettings, radioPlayer, connect ? RadioBrowserClient.Create() : null,
             station => radioPlayer.PlayAsync(station, environment!, PlayerHost, muted: !connect),
             StopRadioAsync,
@@ -1012,7 +1017,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Stop every app's streams first, so the speakers stop, MiniDesk Audio ends the streams and Spotify goes back to its output.
+        // Stop every app's streams first, so the speakers stop, the audio engine ends the streams and Spotify goes back to its output.
         e.Cancel = true;
         closing = true;
         var kept = tabs.Where(tab => tab.Url is { } url && url != "about:blank").ToList();
@@ -1021,6 +1026,16 @@ public partial class MainWindow : Window
         settings.SelectedTab = Math.Max(0, Tabs.SelectedIndex);
         SaveSettings();
         await Outputs.DisconnectEverythingAsync();
+        try
+        {
+            await audioEngine.StopAsync();
+        }
+        catch (Exception exception)
+        {
+            // Closing goes on whatever happens: the engine ends with BrowseDesk anyway.
+            paths.Write("Stopping the audio engine: " + exception.Message);
+        }
+
         radioPlayer.Dispose();
 
         // A downloaded update installs now (it waits until BrowseDesk has closed); "Restart now" opens it again after.

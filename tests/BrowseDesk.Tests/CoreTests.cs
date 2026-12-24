@@ -182,7 +182,7 @@ public sealed class BrowserSettingsTests : IDisposable
     }
 }
 
-public class MiniDeskAudioClientTests
+public class AudioEngineClientTests
 {
     private sealed class FakeHelper(Func<HttpRequestMessage, string?, HttpResponseMessage> answer) : HttpMessageHandler
     {
@@ -191,7 +191,7 @@ public class MiniDeskAudioClientTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
-            Requests.Add((request.Method, request.RequestUri!.PathAndQuery, request.Headers.TryGetValues("X-MiniDesk", out var values) ? values.Single() : null, body));
+            Requests.Add((request.Method, request.RequestUri!.PathAndQuery, request.Headers.TryGetValues(AudioEngineClient.KeyHeader, out var values) ? values.Single() : null, body));
 
             return answer(request, body);
         }
@@ -200,13 +200,13 @@ public class MiniDeskAudioClientTests
     private static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
-    private static (MiniDeskAudioClient Client, FakeHelper Helper) Create(Func<HttpRequestMessage, string?, HttpResponseMessage> answer)
+    private static (AudioEngineClient Client, FakeHelper Helper) Create(Func<HttpRequestMessage, string?, HttpResponseMessage> answer)
     {
         var helper = new FakeHelper(answer);
-        var http = new HttpClient(helper) { BaseAddress = new Uri(MiniDeskAudioClient.DefaultAddress) };
-        http.DefaultRequestHeaders.Add("X-MiniDesk", "1");
+        var http = new HttpClient(helper) { BaseAddress = new Uri("http://127.0.0.1:47802") };
+        http.DefaultRequestHeaders.Add(AudioEngineClient.KeyHeader, "1");
 
-        return (new MiniDeskAudioClient(http), helper);
+        return (new AudioEngineClient(http), helper);
     }
 
     [Fact]
@@ -262,7 +262,7 @@ public class MiniDeskAudioClientTests
     {
         var (client, _) = Create((_, _) => Json("""{"message":"Cannot reach 192.168.1.21:8009."}""", HttpStatusCode.BadGateway));
 
-        var error = await Assert.ThrowsAsync<MiniDeskAudioException>(() => client.SpeakerStatusAsync("mini-1"));
+        var error = await Assert.ThrowsAsync<AudioEngineException>(() => client.SpeakerStatusAsync("mini-1"));
         Assert.Equal("Cannot reach 192.168.1.21:8009.", error.Message);
     }
 
@@ -272,8 +272,8 @@ public class MiniDeskAudioClientTests
         var (client, _) = Create((_, _) => throw new HttpRequestException("refused"));
 
         Assert.False(await client.IsRunningAsync());
-        var error = await Assert.ThrowsAsync<MiniDeskAudioException>(() => client.SpeakersAsync());
-        Assert.Equal("MiniDesk Audio is not running on this PC.", error.Message);
+        var error = await Assert.ThrowsAsync<AudioEngineException>(() => client.SpeakersAsync());
+        Assert.Equal("The audio engine of BrowseDesk is not running.", error.Message);
     }
 
     [Fact]

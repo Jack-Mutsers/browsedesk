@@ -1,0 +1,7 @@
+BrowseDesk includes these libraries:
+
+- LAME MP3 encoder (libmp3lame), LGPL 2.0 or later - https://lame.sourceforge.io
+  Used unmodified as a separate DLL, which can be replaced with another build.
+- NAudio and NAudio.Lame, MIT licence - https://github.com/naudio/NAudio, https://github.com/Corey-M/NAudio.Lame
+- Microsoft .NET, ASP.NET Core and WPF, MIT licence - https://github.com/dotnet
+- Microsoft Edge WebView2 SDK - https://www.nuget.org/packages/Microsoft.Web.WebView2

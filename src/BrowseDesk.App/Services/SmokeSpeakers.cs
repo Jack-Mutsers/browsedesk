@@ -6,7 +6,7 @@ using BrowseDesk.Core.MiniStream;
 
 namespace BrowseDesk.App.Services;
 
-/// <summary>Stands in for MiniDesk Audio in the smoke run: two Minis and their group, in memory. Nothing goes over the network.</summary>
+/// <summary>Stands in for the audio engine in the smoke run: two Minis and their group, in memory. Nothing goes over the network.</summary>
 internal sealed class SmokeSpeakers : HttpMessageHandler
 {
     public Dictionary<string, double> Volumes { get; } = new() { ["one"] = 0.62, ["two"] = 0.4, ["group"] = 0.51 };
@@ -14,7 +14,7 @@ internal sealed class SmokeSpeakers : HttpMessageHandler
     /// <summary>The speakers whose volume was set, in order.</summary>
     public List<string> VolumeSetOn { get; } = [];
 
-    public MiniDeskAudioClient CreateClient() => new(new HttpClient(this) { BaseAddress = new Uri("http://smoke.invalid") });
+    public AudioEngineClient CreateClient() => new(new HttpClient(this) { BaseAddress = new Uri("http://smoke.invalid") });
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {

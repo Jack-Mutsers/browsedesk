@@ -36,9 +36,11 @@ if ($LASTEXITCODE) { throw "restore failed" }
 
 if (-not $SkipTests) {
     Write-Host "== Tests" -ForegroundColor Cyan
-    dotnet test "$root\tests\BrowseDesk.Tests\BrowseDesk.Tests.csproj" -c $Configuration --nologo `
-        --logger "trx;LogFileName=browsedesk-tests.trx" --logger "console;verbosity=normal" --results-directory $results
-    if ($LASTEXITCODE) { throw "tests failed" }
+    foreach ($tests in "BrowseDesk.Tests", "BrowseDesk.Audio.Tests") {
+        dotnet test "$root\tests\$tests\$tests.csproj" -c $Configuration --nologo `
+            --logger "trx;LogFileName=$tests.trx" --logger "console;verbosity=normal" --results-directory $results
+        if ($LASTEXITCODE) { throw "$tests failed" }
+    }
 }
 
 Write-Host "== Publish self-contained win-x64 $Version" -ForegroundColor Cyan

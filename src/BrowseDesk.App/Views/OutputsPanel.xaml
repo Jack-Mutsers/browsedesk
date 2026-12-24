@@ -22,7 +22,7 @@
         <StackPanel DockPanel.Dock="Top">
             <DockPanel>
                 <TextBlock x:Name="Heading" Text="Outputs" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Style="{StaticResource FitText}" />
-                <TextBlock x:Name="HelperState" DockPanel.Dock="Right" Text="Connecting…" Foreground="{DynamicResource App.TextMuted}"
+                <TextBlock x:Name="EngineState" DockPanel.Dock="Right" Text="Connecting…" Foreground="{DynamicResource App.TextMuted}"
                            FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="8,0,0,0" />
             </DockPanel>
             <TextBlock x:Name="SourceTitle" Style="{StaticResource FitText}" Foreground="{DynamicResource App.TextMuted}" Margin="0,2,0,0" />
@@ -31,7 +31,7 @@
                           ToolTip="Turn every Mini down to 15%; click again to put each back to the volume it had">
                 <TextBlock x:Name="DampenAllText" Text="Dempen" Style="{StaticResource FitText}" />
             </ToggleButton>
-            <Button x:Name="StartHelper" Content="Start MiniDesk Audio" Margin="0,8,0,0" Visibility="Collapsed" Click="OnStartHelper"
+            <Button x:Name="StartEngine" Content="Start the audio engine again" Margin="0,8,0,0" Visibility="Collapsed" Click="OnStartEngine"
                     Background="{DynamicResource App.Accent}" Foreground="White" />
         </StackPanel>
 
