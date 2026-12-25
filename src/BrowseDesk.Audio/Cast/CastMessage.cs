@@ -142,4 +142,4 @@ public static class CastMessageCodec
     }
 }
 
-public class CastException(string message) : Exception(message);
+public class CastException(string message) : SpeakerException(message);

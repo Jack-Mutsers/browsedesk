@@ -154,6 +154,46 @@ public sealed class AudioApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SendsABrowserTabAsWav()
+    {
+        var options = new AudioEngineOptions { ControlPort = FreePort(), StreamPort = FreePort(), StreamHost = "127.0.0.1", LanAddress = "127.0.0.1", WavLength = 96000 };
+        await using var kestrel = AudioApi.Build(options, new FakeAudioSystem(), new FakeSpeakers());
+        await kestrel.StartAsync();
+        var hub = kestrel.Services.GetRequiredService<StreamHub>();
+        var (stream, encoder) = hub.StartIngest("Tab", new NAudio.Wave.WaveFormat(48000, 16, 2));
+        using var speaker = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        var url = stream.UrlForSonos(options);
+
+        // Ends by itself at the length it said; the encoder fills in silence as long as the tab sends nothing.
+        var whole = await speaker.GetAsync(url);
+        var wav = await whole.Content.ReadAsByteArrayAsync();
+        Assert.Equal("audio/wav", whole.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(44 + 96000, wav.Length);
+        using (var reader = new NAudio.Wave.WaveFileReader(new MemoryStream(wav)))
+        {
+            Assert.Equal((48000, 16, 2, 96000L), (reader.WaveFormat.SampleRate, reader.WaveFormat.BitsPerSample, reader.WaveFormat.Channels, reader.Length));
+        }
+
+        // First the reserve that keeps a speaker from stuttering.
+        Assert.All(wav.Skip(44).Take((int)(WavStream.Reserve.TotalSeconds * 192000)), value => Assert.Equal(0, value));
+
+        // Goes on from halfway, in whole sample frames (one byte into a frame: three to fill it up).
+        using var partly = new HttpRequestMessage(HttpMethod.Get, url) { Headers = { Range = new(44 + 48001, null) } };
+        var rest = await speaker.SendAsync(partly);
+        Assert.Equal((HttpStatusCode.PartialContent, 47999), (rest.StatusCode, (await rest.Content.ReadAsByteArrayAsync()).Length));
+
+        using var beyond = new HttpRequestMessage(HttpMethod.Get, url) { Headers = { Range = new(44 + 96000, null) } };
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, (await speaker.SendAsync(beyond)).StatusCode);
+        Assert.Equal(0, stream.Listeners);
+
+        var app = hub.Start(100, "Spotify");
+        Assert.Equal(HttpStatusCode.NotFound, (await speaker.GetAsync($"http://127.0.0.1:{options.StreamPort}/listen/{app.Token}.wav")).StatusCode);
+        Assert.EndsWith(".mp3", app.UrlForSonos(options));
+        encoder.Complete();
+        await kestrel.StopAsync();
+    }
+
+    [Fact]
     public async Task FollowsWhatTheTabSaysIsPlaying()
     {
         var options = new AudioEngineOptions { ControlPort = FreePort(), StreamPort = FreePort(), StreamHost = "127.0.0.1", LanAddress = "127.0.0.1" };

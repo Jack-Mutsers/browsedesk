@@ -8,6 +8,12 @@
 #ifndef PublishDir
   #define PublishDir "..\artifacts\publish\win-x64"
 #endif
+; VersionInfoVersion takes only numbers: a local test build (0.1.5-local) stamps 0.1.5 there.
+#if Pos("-", AppVersion) > 0
+  #define NumericVersion Copy(AppVersion, 1, Pos("-", AppVersion) - 1)
+#else
+  #define NumericVersion AppVersion
+#endif
 
 [Setup]
 AppId={{C06675E8-2EC0-4061-AE7B-0FA4AF0693E7}
@@ -17,7 +23,7 @@ AppVerName=BrowseDesk {#AppVersion}
 AppPublisher=Jack Mutsers
 AppPublisherURL=https://github.com/Jack-Mutsers/browsedesk
 AppUpdatesURL=https://github.com/Jack-Mutsers/browsedesk/releases
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumericVersion}
 VersionInfoDescription=BrowseDesk browser setup
 DefaultDirName={autopf}\BrowseDesk
 DefaultGroupName=BrowseDesk

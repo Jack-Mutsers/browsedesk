@@ -3,12 +3,9 @@ using System.ComponentModel;
 namespace BrowseDesk.App.Views;
 
 /// <summary>One type of output in the Outputs panel's dropdown, with what is chosen there ("2 speakers ticked").</summary>
+/// <param name="key">One of <see cref="BrowseDesk.Core.Outputs.OutputTypes"/>.</param>
 public sealed class OutputTypeItem(string key, string label) : INotifyPropertyChanged
 {
-    public const string Google = "google";
-
-    public const string ThisPc = "this-pc";
-
     private string summary = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;

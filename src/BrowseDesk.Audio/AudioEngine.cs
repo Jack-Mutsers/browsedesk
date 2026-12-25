@@ -2,11 +2,12 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using BrowseDesk.Audio.Cast;
+using BrowseDesk.Audio.Sonos;
 
 namespace BrowseDesk.Audio;
 
 /// <summary>
-/// BrowseDesk's audio engine, inside BrowseDesk itself: it finds the Google speakers, plays streams on them, turns a tab's
+/// BrowseDesk's audio engine, inside BrowseDesk itself: it finds the Google and Sonos speakers, plays streams on them, turns a tab's
 /// or an app's sound into a stream, and plays on the outputs of this PC. BrowseDesk talks to it over 127.0.0.1 with a key
 /// made for this run; the network only sees the port the speakers fetch their stream from.
 /// </summary>
@@ -18,6 +19,7 @@ public sealed class AudioEngine
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly AudioEngineOptions options;
     private readonly Func<ISpeakers> createSpeakers;
+    private readonly HttpClient sonosHttp = SonosClient.CreateHttp();
     private WebApplication? app;
 
     /// <param name="folder">Where it keeps the speakers it found and the stations they play by themselves.</param>
@@ -32,8 +34,11 @@ public sealed class AudioEngine
             LanAddress = onlyThisPc ? "127.0.0.1" : null,
             DirectStreamsPath = Path.Combine(folder, "stations.json"),
         };
-        createSpeakers = () => new SpeakerService(new TlsCastConnector(), Path.Combine(folder, "speakers.json"),
-            onlyThisPc ? (_, _) => Task.FromResult<IReadOnlyList<Speaker>>([]) : SpeakerDiscovery.DiscoverAsync);
+        createSpeakers = () => new SpeakerSystems(
+            new SpeakerService(new TlsCastConnector(), Path.Combine(folder, "speakers.json"),
+                onlyThisPc ? (_, _) => Task.FromResult<IReadOnlyList<Speaker>>([]) : SpeakerDiscovery.DiscoverAsync),
+            new SonosSpeakers(new SonosClient(sonosHttp), Path.Combine(folder, "sonos.json"),
+                onlyThisPc ? (_, _) => Task.FromResult<IReadOnlyList<string>>([]) : SonosDiscovery.SearchAsync));
     }
 
     public string Address => $"http://127.0.0.1:{options.ControlPort}";

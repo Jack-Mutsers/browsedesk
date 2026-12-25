@@ -1,58 +1,15 @@
-using System.Text.Json;
-
 namespace BrowseDesk.Audio.Cast;
 
-/// <summary>The speakers the engine knows and what it can do with them, so the HTTP API can be tested with a fake.</summary>
-public interface ISpeakers
-{
-    IReadOnlyList<Speaker> List();
-
-    /// <summary>Searches the network; found speakers are added or updated, known ones are kept.</summary>
-    Task<IReadOnlyList<Speaker>> ScanAsync(CancellationToken cancellationToken);
-
-    Task<SpeakerStatus> StatusAsync(string id, CancellationToken cancellationToken);
-
-    /// <summary>The ids of the speakers in a group.</summary>
-    Task<IReadOnlyList<string>> MembersAsync(string groupId, CancellationToken cancellationToken);
-
-    Task SetVolumeAsync(string id, double level, CancellationToken cancellationToken);
-
-    Task SetMutedAsync(string id, bool muted, CancellationToken cancellationToken);
-
-    Task PlayAsync(string id, string url, string contentType, string title, string? artist, CancellationToken cancellationToken);
-
-    Task StopAsync(string id, CancellationToken cancellationToken);
-}
-
-/// <summary>Speakers over the Cast protocol, remembered in a JSON file so a restart doesn't need a new scan.</summary>
+/// <summary>Google speakers over the Cast protocol.</summary>
 public sealed class SpeakerService(ICastConnector connector, string storePath, Func<TimeSpan, CancellationToken, Task<IReadOnlyList<Speaker>>> discover) : ISpeakers
 {
-    private readonly Lock gate = new();
-    private Dictionary<string, Speaker>? speakers;
+    private readonly SpeakerStore store = new(storePath);
 
-    public IReadOnlyList<Speaker> List()
-    {
-        lock (gate)
-        {
-            return [.. Load().Values.OrderBy(speaker => speaker.Name, StringComparer.OrdinalIgnoreCase)];
-        }
-    }
+    public IReadOnlyList<Speaker> List() => store.List();
 
     public async Task<IReadOnlyList<Speaker>> ScanAsync(CancellationToken cancellationToken)
     {
-        var found = await discover(TimeSpan.FromSeconds(3), cancellationToken);
-
-        lock (gate)
-        {
-            var known = Load();
-            foreach (var speaker in found)
-            {
-                known[speaker.Id] = speaker;
-            }
-
-            Directory.CreateDirectory(Path.GetDirectoryName(storePath)!);
-            File.WriteAllText(storePath, JsonSerializer.Serialize(known.Values));
-        }
+        store.Update(await discover(TimeSpan.FromSeconds(3), cancellationToken));
 
         return List();
     }
@@ -77,38 +34,9 @@ public sealed class SpeakerService(ICastConnector connector, string storePath, F
 
     private async Task<T> WithClient<T>(string id, Func<CastClient, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
-        Speaker? speaker;
-        lock (gate)
-        {
-            speaker = Load().GetValueOrDefault(id);
-        }
-
-        if (speaker is null)
-        {
-            throw new CastException("That speaker is unknown. Scan for speakers first.");
-        }
-
+        var speaker = store.Get(id);
         await using var client = await CastClient.ConnectAsync(connector, speaker.Host, speaker.Port, cancellationToken);
 
         return await action(client, cancellationToken);
-    }
-
-    private Dictionary<string, Speaker> Load()
-    {
-        if (speakers is null)
-        {
-            try
-            {
-                speakers = File.Exists(storePath)
-                    ? (JsonSerializer.Deserialize<List<Speaker>>(File.ReadAllText(storePath)) ?? []).ToDictionary(speaker => speaker.Id)
-                    : [];
-            }
-            catch (JsonException)
-            {
-                speakers = [];
-            }
-        }
-
-        return speakers;
     }
 }

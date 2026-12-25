@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace BrowseDesk.Core.MiniStream;
 
-public sealed record Speaker(string Id, string Name, string Model, string Host, int Port, string? StreamId);
+public sealed record Speaker(string Id, string Name, string Model, string Host, int Port, string? StreamId, string Brand = Outputs.OutputTypes.Google);
 
 public sealed record SpeakerStatus(double Volume, bool Muted, string? AppId, string? AppName, string? MediaState, string? MediaTitle, string? MediaArtist, string? MediaUrl);
 

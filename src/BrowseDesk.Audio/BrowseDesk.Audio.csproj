@@ -4,7 +4,7 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <Description>BrowseDesk's audio engine: finds Google speakers, plays streams on them, captures and routes sound on this PC</Description>
+    <Description>BrowseDesk's audio engine: finds Google and Sonos speakers, plays streams on them, captures and routes sound on this PC</Description>
   </PropertyGroup>
 
   <ItemGroup>

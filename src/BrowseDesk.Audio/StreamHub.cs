@@ -4,10 +4,11 @@ using System.Threading.Channels;
 
 namespace BrowseDesk.Audio;
 
-/// <summary>A running capture of one app, served as a live MP3 stream to any number of listeners.</summary>
+/// <summary>A running capture of one app, served as a live MP3 stream (a tab also as WAV) to any number of listeners.</summary>
 public sealed class AudioStream
 {
     private readonly ConcurrentDictionary<Guid, Channel<byte[]>> listeners = new();
+    private readonly ConcurrentDictionary<Guid, Channel<byte[]>> wavListeners = new();
 
     internal AudioStream(string id, string token, int processId, string name)
     {
@@ -41,6 +42,9 @@ public sealed class AudioStream
 
     /// <summary>The content type the speakers are told: MP3 for the engine's own streams, guessed for a direct one.</summary>
     public string ContentType => ExternalUrl is null ? "audio/mpeg" : DirectStream.ContentTypeFor(ExternalUrl);
+
+    /// <summary>The stream can be had as WAV too (<see cref="WavStream"/>), which Sonos plays with hardly any delay.</summary>
+    public bool HasWav => WavStream.Supports(Ingest?.Format);
 
     public DateTimeOffset StartedAt { get; } = DateTimeOffset.UtcNow;
 
@@ -77,7 +81,7 @@ public sealed class AudioStream
         return true;
     }
 
-    public int Listeners => listeners.Count;
+    public int Listeners => listeners.Count + wavListeners.Count;
 
     internal CancellationTokenSource Cancellation { get; } = new();
 
@@ -85,12 +89,16 @@ public sealed class AudioStream
     public CancellationToken Stopped => Cancellation.Token;
 
     /// <summary>Joins the stream; the reader completes when the stream stops or the listener is removed.</summary>
-    public (ChannelReader<byte[]> Reader, Action Leave) Listen()
+    public (ChannelReader<byte[]> Reader, Action Leave) Listen() => Join(listeners, 256);
+
+    /// <summary>Joins the stream as PCM. After a network hiccup only the last second is still sent, so the delay doesn't grow.</summary>
+    public (ChannelReader<byte[]> Reader, Action Leave) ListenToPcm() => Join(wavListeners, 50);
+
+    /// <summary>A slow listener drops old chunks instead of holding up the capture.</summary>
+    private static (ChannelReader<byte[]> Reader, Action Leave) Join(ConcurrentDictionary<Guid, Channel<byte[]>> listeners, int capacity)
     {
         var key = Guid.NewGuid();
-
-        // A slow listener drops old chunks instead of holding up the capture.
-        var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropOldest });
+        var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(capacity) { FullMode = BoundedChannelFullMode.DropOldest });
         listeners[key] = channel;
 
         return (channel.Reader, () =>
@@ -102,7 +110,11 @@ public sealed class AudioStream
         });
     }
 
-    internal void Publish(byte[] chunk)
+    internal void Publish(byte[] chunk) => Publish(listeners, chunk);
+
+    internal void PublishPcm(byte[] pcm) => Publish(wavListeners, pcm);
+
+    private static void Publish(ConcurrentDictionary<Guid, Channel<byte[]>> listeners, byte[] chunk)
     {
         foreach (var channel in listeners.Values)
         {
@@ -112,12 +124,13 @@ public sealed class AudioStream
 
     internal void Complete()
     {
-        foreach (var channel in listeners.Values)
+        foreach (var channel in listeners.Values.Concat(wavListeners.Values))
         {
             channel.Writer.TryComplete();
         }
 
         listeners.Clear();
+        wavListeners.Clear();
         foreach (var outputId in LocalOutputs.Keys)
         {
             StopLocal(outputId);
@@ -148,6 +161,7 @@ public sealed class StreamHub(IAudioSystem audio)
     {
         var encoder = new LiveMp3Encoder(format);
         var stream = new AudioStream(NewId(), NewToken(), 0, name) { IngestToken = NewToken(), Ingest = encoder };
+        encoder.Pcm += stream.PublishPcm;
         stream.Cancellation.Token.Register(encoder.Dispose);
 
         return (Run(stream, token => encoder.Output.ReadAllAsync(token)), encoder);

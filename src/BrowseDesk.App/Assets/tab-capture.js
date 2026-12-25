@@ -83,7 +83,53 @@
         }
     }
 
-    /** Feeds the processor from the stream's live audio track; does nothing while that is already the case. */
+    /**
+     * Where the captured sound goes in; every 20 ms of it comes out at onBlock(left, right). The blocks are read from a
+     * track, so they come soon, and a page that is busy for a moment delays them but loses nothing.
+     */
+    function createTap(context, onBlock) {
+        if (typeof MediaStreamTrackProcessor !== 'function') {
+            // A ScriptProcessor only runs when connected to the destination; it writes nothing, so it adds no sound.
+            const node = context.createScriptProcessor(4096, 2, 2);
+            node.connect(context.destination);
+            node.onaudioprocess = (event) => onBlock(event.inputBuffer.getChannelData(0), event.inputBuffer.getChannelData(1));
+            return { node, close() { node.onaudioprocess = null; node.disconnect(); } };
+        }
+
+        const node = new MediaStreamAudioDestinationNode(context, { channelCount: 2, channelCountMode: 'explicit' });
+        const reader = new MediaStreamTrackProcessor({ track: node.stream.getAudioTracks()[0], maxBufferSize: 100 }).readable.getReader();
+        const size = Math.round(context.sampleRate / 50);
+        const block = [new Float32Array(size), new Float32Array(size)];
+        let filled = 0;
+
+        (async () => {
+            for (let next = await reader.read(); !next.done; next = await reader.read()) {
+                const data = next.value;
+                const frames = data.numberOfFrames;
+                const sides = block.map((_, side) => {
+                    const samples = new Float32Array(frames);
+                    data.copyTo(samples, { planeIndex: Math.min(side, data.numberOfChannels - 1), format: 'f32-planar' });
+                    return samples;
+                });
+                data.close();
+
+                for (let from = 0; from < frames;) {
+                    const count = Math.min(size - filled, frames - from);
+                    block.forEach((samples, side) => samples.set(sides[side].subarray(from, from + count), filled));
+                    from += count;
+                    filled += count;
+                    if (filled === size) {
+                        filled = 0;
+                        onBlock(block[0], block[1]);
+                    }
+                }
+            }
+        })().catch(() => {});
+
+        return { node, close() { reader.cancel().catch(() => {}); stopStream(node.stream); } };
+    }
+
+    /** Feeds the tap from the stream's live audio track; does nothing while that is already the case. */
     function connectSource(state) {
         const track = liveAudioTrack(state.stream);
         if (track === state.track) {
@@ -95,7 +141,7 @@
         state.track = track;
         if (track) {
             state.source = state.context.createMediaStreamSource(new MediaStream([track]));
-            state.source.connect(state.processor);
+            state.source.connect(state.tap.node);
         }
     }
 
@@ -161,9 +207,8 @@
         }
 
         state.element?.removeEventListener('loadeddata', state.onLoaded);
-        state.processor.onaudioprocess = null;
         try { state.source?.disconnect(); } catch {}
-        state.processor.disconnect();
+        state.tap.close();
         stopStream(state.stream);
         state.context.close().catch(() => {});
         return true;
@@ -249,16 +294,13 @@
         const context = new AudioContext();
         await context.resume();
 
-        // A ScriptProcessor only runs when connected to the destination; it writes nothing, so it adds no sound.
-        const processor = context.createScriptProcessor(4096, 2, 2);
-        processor.connect(context.destination);
-        processor.onaudioprocess = (event) => {
-            if (current?.processor === processor) {
-                post({ type: 'pcm', data: toBase64(event.inputBuffer.getChannelData(0), event.inputBuffer.getChannelData(1)) });
+        const tap = createTap(context, (left, right) => {
+            if (current?.tap === tap) {
+                post({ type: 'pcm', data: toBase64(left, right) });
             }
-        };
+        });
 
-        const state = { element: null, sourceUrl: '', stream: null, track: null, context, processor, source: null, lastPlaying: '', recapturedAt: 0 };
+        const state = { element: null, sourceUrl: '', stream: null, track: null, context, tap, source: null, lastPlaying: '', recapturedAt: 0 };
         state.onLoaded = () => follow(state);
         current = state;
         attach(state, element);
