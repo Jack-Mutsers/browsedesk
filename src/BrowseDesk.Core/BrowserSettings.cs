@@ -60,8 +60,8 @@ public sealed class BrowserSettings
     /// <summary>Each app's outputs, by app (see <see cref="OutputsFor"/>).</summary>
     public Dictionary<string, BrowseDesk.Core.Outputs.AppOutputs> Outputs { get; set; } = [];
 
-    /// <summary>The type of output shown in the Outputs panel's dropdown ("google" or "this-pc").</summary>
-    public string OutputsView { get; set; } = "google";
+    /// <summary>The type of output shown in the Outputs panel's dropdown (<see cref="Outputs.OutputTypes"/>).</summary>
+    public string OutputsView { get; set; } = BrowseDesk.Core.Outputs.OutputTypes.Google;
 
     /// <summary>The speakers turned down with Dempen and the volume (0 to 1) each goes back to (see <see cref="MiniStream.VolumeDampener"/>).</summary>
     public Dictionary<string, double> VolumesBeforeDampening { get; set; } = [];

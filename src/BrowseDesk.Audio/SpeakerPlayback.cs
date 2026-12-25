@@ -1,5 +1,3 @@
-using BrowseDesk.Audio.Cast;
-
 namespace BrowseDesk.Audio;
 
 public sealed record CastResult(string Id, bool Ok, string? Message);
@@ -9,7 +7,8 @@ public sealed record CastResult(string Id, bool Ok, string? Message);
 /// from each other (every one has its own connection, buffer and clock), so when a cast covers all members of a Google
 /// speaker group, the group plays it instead: Google keeps its members in sync. To callers nothing changes; they keep
 /// talking about the members. As soon as one member gets something else or stops, the group is taken apart and the
-/// others play on by themselves.
+/// others play on by themselves. Sonos speakers stay out of this: they keep themselves in sync
+/// (<see cref="ISpeakers.SyncsItself"/>).
 /// </summary>
 public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngineOptions options)
 {
@@ -25,7 +24,9 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var requested = speakerIds.Distinct().ToList();
+            var asked = speakerIds.Distinct().ToList();
+            var together = PlayTogetherAsync(stream, [.. asked.Where(speakers.SyncsItself)]);
+            var requested = asked.Where(id => !speakers.SyncsItself(id)).ToList();
             var groups = await ChooseGroupsAsync(requested);
             var taken = requested.Concat(groups.SelectMany(group => membersOf.GetValueOrDefault(group, []))).ToHashSet();
 
@@ -56,7 +57,12 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
                 }
             }));
 
-            return [.. requested.Select(id => results[id])];
+            foreach (var result in await together)
+            {
+                results[result.Id] = result;
+            }
+
+            return [.. asked.Select(id => results[id])];
         }
         finally
         {
@@ -90,12 +96,26 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
         await gate.WaitAsync(cancellationToken);
         try
         {
-            await Task.WhenAll(stream.Speakers.Select(speaker => speaker.Value ?? speaker.Key).Distinct().ToList().Select(TryStopAsync));
+            var playing = stream.Speakers.Select(speaker => speaker.Value ?? speaker.Key).Distinct().ToLookup(speakers.SyncsItself);
+            await Task.WhenAll([.. playing[false].Select(TryStopAsync), TryStopTogetherAsync(stream, [.. playing[true]])]);
             stream.Speakers.Clear();
         }
         finally
         {
             gate.Release();
+        }
+    }
+
+    /// <summary>A WAV stream reached its length (after hours): the speakers play it again, as soon as they have stopped.</summary>
+    public async Task PlayAgainAsync(AudioStream stream)
+    {
+        try
+        {
+            await Task.Delay(1500, stream.Stopped);
+            await CastAsync(stream, [.. stream.Speakers.Keys.Where(speakers.SyncsItself)], stream.Stopped);
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -116,7 +136,7 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
                     {
                         return (Speaker: speaker, Plays: (await speakers.StatusAsync(speaker.Value ?? speaker.Key, CancellationToken.None)).MediaUrl == before.Url);
                     }
-                    catch (CastException)
+                    catch (SpeakerException)
                     {
                         return (Speaker: speaker, Plays: true);
                     }
@@ -154,9 +174,54 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
         {
             return await speakers.StatusAsync(group, cancellationToken) with { Volume = own.Volume, Muted = own.Muted };
         }
-        catch (CastException)
+        catch (SpeakerException)
         {
             return own;
+        }
+    }
+
+    /// <summary>Plays on speakers that keep themselves in sync; ones that play the stream already are joined, not started over.</summary>
+    private async Task<IReadOnlyList<CastResult>> PlayTogetherAsync(AudioStream stream, IReadOnlyList<string> ids)
+    {
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        IReadOnlyList<CastResult> results;
+        try
+        {
+            results = await speakers.PlayTogetherAsync(ids, [.. stream.Speakers.Keys.Where(speakers.SyncsItself)],
+                new PlayRequest(stream.UrlForSonos(options), stream.HasWav ? WavStream.ContentType : stream.ContentType, stream.Title ?? stream.Name, stream.Artist) { IsLiveWav = stream.HasWav },
+                CancellationToken.None);
+        }
+        catch (SpeakerException exception)
+        {
+            return [.. ids.Select(id => new CastResult(id, false, exception.Message))];
+        }
+
+        var playing = results.Where(result => result.Ok).Select(result => result.Id).ToList();
+        foreach (var id in playing)
+        {
+            stream.Speakers[id] = null;
+        }
+
+        LetGo(playing, except: stream);
+
+        return results;
+    }
+
+    private async Task TryStopTogetherAsync(AudioStream stream, IReadOnlyCollection<string> ids)
+    {
+        try
+        {
+            if (ids.Count > 0)
+            {
+                await speakers.StopTogetherAsync(ids, stream.UrlForSonos(options), CancellationToken.None);
+            }
+        }
+        catch (SpeakerException)
+        {
         }
     }
 
@@ -243,7 +308,7 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
                 await speakers.ScanAsync(CancellationToken.None);
                 (found, _) = await MatchAsync();
             }
-            catch (Exception exception) when (exception is CastException or System.Net.Sockets.SocketException)
+            catch (Exception exception) when (exception is SpeakerException or System.Net.Sockets.SocketException)
             {
             }
         }
@@ -283,7 +348,7 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
 
             return true;
         }
-        catch (Exception exception) when (exception is CastException or OperationCanceledException)
+        catch (Exception exception) when (exception is SpeakerException or OperationCanceledException)
         {
             return false;
         }
@@ -308,7 +373,7 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
         {
             return (await speakers.StatusAsync(id, CancellationToken.None)).MediaUrl is { } playing && playing != stream.UrlFor(options);
         }
-        catch (CastException)
+        catch (SpeakerException)
         {
             return false;
         }
@@ -322,7 +387,7 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
 
             return new CastResult(id, true, null);
         }
-        catch (CastException exception)
+        catch (SpeakerException exception)
         {
             return new CastResult(id, false, exception.Message);
         }
@@ -334,7 +399,7 @@ public sealed class SpeakerPlayback(ISpeakers speakers, StreamHub hub, AudioEngi
         {
             await speakers.StopAsync(id, CancellationToken.None);
         }
-        catch (CastException)
+        catch (SpeakerException)
         {
         }
     }
@@ -375,4 +440,8 @@ public static class StreamUrls
     /// <summary>The URL the speakers play: the station itself for a direct stream, otherwise the engine's own.</summary>
     public static string UrlFor(this AudioStream stream, AudioEngineOptions options) =>
         stream.ExternalUrl ?? $"{options.StreamBaseUrl()}/listen/{stream.Token}.mp3";
+
+    /// <summary>Sonos plays a tab from its WAV stream: with MP3 it would be some five seconds behind the picture.</summary>
+    public static string UrlForSonos(this AudioStream stream, AudioEngineOptions options) =>
+        stream.HasWav ? $"{options.StreamBaseUrl()}/listen/{stream.Token}.wav" : stream.UrlFor(options);
 }

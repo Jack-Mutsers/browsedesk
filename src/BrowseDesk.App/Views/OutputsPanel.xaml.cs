@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Threading;
 using BrowseDesk.App.Services;
@@ -13,7 +14,7 @@ using BrowseDesk.Core.Outputs;
 namespace BrowseDesk.App.Views;
 
 /// <summary>
-/// The outputs of the app chosen on the left (web browser, radio, Spotify): the Google speakers it streams to, and
+/// The outputs of the app chosen on the left (web browser, radio, Spotify): the Google and Sonos speakers it streams to, and
 /// where it sounds on this PC (silent, here as usual, or another output such as a Bluetooth speaker). Each app has its
 /// own outputs and they can play at the same time. Talks to the audio engine on this PC.
 /// </summary>
@@ -21,8 +22,14 @@ public partial class OutputsPanel : UserControl
 {
     private readonly ObservableCollection<SpeakerItem> speakers = [];
     private readonly ObservableCollection<LocalChoice> localChoices = [];
-    private readonly OutputTypeItem googleType = new(OutputTypeItem.Google, "Google speakers");
-    private readonly OutputTypeItem thisPcType = new(OutputTypeItem.ThisPc, "On this PC");
+    private readonly ListCollectionView shownSpeakers;
+    private readonly OutputTypeItem[] outputTypes =
+    [
+        new(OutputTypes.Google, "Google speakers"),
+        new(OutputTypes.Sonos, "Sonos speakers"),
+        new(OutputTypes.ThisPc, "On this PC"),
+    ];
+    private readonly ObservableCollection<OutputTypeItem> shownTypes = [];
     private readonly DispatcherTimer refreshTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private AudioEngineClient client = null!;
     private Func<Task> startEngine = () => Task.CompletedTask;
@@ -36,57 +43,100 @@ public partial class OutputsPanel : UserControl
     private string outputsKey = string.Empty;
     private bool engineUp;
     private bool buildingChoices;
+    private bool updatingTypes;
+    private string filteredType = string.Empty;
     private VolumeDampener? dampener;
 
     public OutputsPanel()
     {
         InitializeComponent();
-        Speakers.ItemsSource = speakers;
+        shownSpeakers = new ListCollectionView(speakers) { Filter = item => ((SpeakerItem)item).Speaker.Brand == ShownType };
+        Speakers.ItemsSource = shownSpeakers;
         LocalChoices.ItemsSource = localChoices;
-        OutputType.ItemsSource = new[] { googleType, thisPcType };
+        OutputType.ItemsSource = shownTypes;
+        UpdateOutputTypes();
         refreshTimer.Tick += async (_, _) => await RefreshAsync();
     }
+
+    /// <summary>The type of output shown now (<see cref="OutputTypes"/>).</summary>
+    internal string ShownType => (OutputType.SelectedItem as OutputTypeItem)?.Key ?? OutputTypes.Google;
 
     /// <summary>Shows one type of output (also from the smoke run); the choice is kept for the next start.</summary>
     internal void ShowOutputType(string key)
     {
-        var type = key == OutputTypeItem.ThisPc ? thisPcType : googleType;
-        if (OutputType.SelectedItem != type)
-        {
-            OutputType.SelectedItem = type;
-            return;
-        }
-
-        GoogleSection.Visibility = type == googleType ? Visibility.Visible : Visibility.Collapsed;
-        LocalSection.Visibility = type == thisPcType ? Visibility.Visible : Visibility.Collapsed;
-        Scan.Visibility = GoogleSection.Visibility;
-        NetworkButtons.Visibility = GoogleSection.Visibility;
-        if (settings.OutputsView != type.Key)
-        {
-            settings.OutputsView = type.Key;
-            save();
-        }
+        settings.OutputsView = key;
+        UpdateOutputTypes();
     }
 
     private void OnOutputTypeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (OutputType.SelectedItem is OutputTypeItem type)
+        if (!updatingTypes && OutputType.SelectedItem is OutputTypeItem type && settings.OutputsView != type.Key)
         {
             ShowOutputType(type.Key);
+            save();
         }
     }
+
+    /// <summary>
+    /// Lists the speaker systems that are here, and shows the chosen one. Where only the other system is (Minis at work,
+    /// Sonos at home) that one shows, without changing the choice.
+    /// </summary>
+    private void UpdateOutputTypes()
+    {
+        var keys = OutputTypes.Shown(speakers.Select(item => (item.Speaker.Brand, item.IsReachable)));
+        var wanted = outputTypes.Where(type => keys.Contains(type.Key)).ToList();
+        var selected = wanted.First(type => type.Key == OutputTypes.Choose(settings.OutputsView, keys));
+        updatingTypes = true;
+        try
+        {
+            if (!shownTypes.SequenceEqual(wanted))
+            {
+                shownTypes.Clear();
+                wanted.ForEach(shownTypes.Add);
+            }
+
+            OutputType.SelectedItem = selected;
+        }
+        finally
+        {
+            updatingTypes = false;
+        }
+
+        var onThisPc = selected.Key == OutputTypes.ThisPc;
+        SpeakerSection.Visibility = onThisPc ? Visibility.Collapsed : Visibility.Visible;
+        LocalSection.Visibility = onThisPc ? Visibility.Visible : Visibility.Collapsed;
+        Scan.Visibility = SpeakerSection.Visibility;
+        NetworkButtons.Visibility = SpeakerSection.Visibility;
+        if (filteredType != selected.Key)
+        {
+            // Only on a switch: it makes the rows anew, which would break off dragging a volume.
+            filteredType = selected.Key;
+            shownSpeakers.Refresh();
+        }
+
+        NoSpeakers.Visibility = shownSpeakers.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
+        ShowSummaries();
+    }
+
+    /// <summary>The ticked speakers of the systems that are here. The ticks of the other place are kept, but not used here.</summary>
+    private IEnumerable<SpeakerItem> TickedHere() => speakers.Where(item => item.IsSelected && shownTypes.Any(type => type.Key == item.Speaker.Brand));
 
     /// <summary>What each type has chosen, shown in the dropdown: "2 ticked", "Silent here".</summary>
     private void ShowSummaries()
     {
-        var ticked = speakers.Where(item => item.IsSelected).Select(item => item.Name).ToList();
-        googleType.Summary = ticked.Count switch
+        foreach (var type in outputTypes)
         {
-            0 => speakers.Count == 0 ? "No speakers found yet" : "None ticked",
-            1 or 2 => string.Join(", ", ticked),
-            _ => $"{ticked.Count} speakers ticked",
-        };
-        thisPcType.Summary = localChoices.FirstOrDefault(choice => choice.IsChecked)?.Label ?? string.Empty;
+            var known = speakers.Where(item => item.Speaker.Brand == type.Key).ToList();
+            var ticked = known.Where(item => item.IsSelected).Select(item => item.Name).ToList();
+            type.Summary = type.Key == OutputTypes.ThisPc
+                ? localChoices.FirstOrDefault(choice => choice.IsChecked)?.Label ?? string.Empty
+                : ticked.Count switch
+                {
+                    0 => known.Count == 0 ? "No speakers found yet" : "None ticked",
+                    1 or 2 => string.Join(", ", ticked),
+                    _ => $"{ticked.Count} speakers ticked",
+                };
+        }
     }
 
     /// <summary>The app whose outputs are shown.</summary>
@@ -170,7 +220,7 @@ public partial class OutputsPanel : UserControl
     /// <summary>Stops every app's streams and outputs (BrowseDesk closes).</summary>
     public async Task DisconnectEverythingAsync()
     {
-        // A station the speakers play themselves goes on: closing BrowseDesk doesn't silence the Minis.
+        // A station the speakers play themselves goes on: closing BrowseDesk doesn't silence them.
         foreach (var each in allSources().Where(each => each.IsConnected && !each.PlaysWithoutUs))
         {
             await each.DisconnectAsync();
@@ -190,7 +240,8 @@ public partial class OutputsPanel : UserControl
         await StartEngineAsync();
         refreshTimer.Start();
 
-        if (engineUp && speakers.Count == 0)
+        // Nothing known answers: a first start, or another place with other speakers.
+        if (engineUp && !speakers.Any(item => item.IsReachable))
         {
             OnScan(this, new RoutedEventArgs());
         }
@@ -244,8 +295,8 @@ public partial class OutputsPanel : UserControl
                 speakers.Remove(gone);
             }
 
-            NoSpeakers.Visibility = speakers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            await Task.WhenAll(speakers.Select(RefreshSpeakerAsync));
+            await Task.WhenAll(speakers.ToList().Select(RefreshSpeakerAsync));
+            UpdateOutputTypes();
             ShowSpeakerStates();
 
             var key = string.Join('|', outputs.Select(output => $"{output.Id}:{output.Name}:{output.Connected}:{output.IsDefault}"));
@@ -388,7 +439,7 @@ public partial class OutputsPanel : UserControl
         var chosen = source is null ? null : Chosen(source);
         Scan.IsEnabled = engineUp;
         Connect.IsEnabled = engineUp && source is { CanConnect: true } && chosen is not null
-            && (speakers.Any(item => item.IsSelected) || LocalTarget.IsDevice(chosen.Local));
+            && (TickedHere().Any() || LocalTarget.IsDevice(chosen.Local));
         ShowDampened();
         Connect.Content = source?.IsConnected == true ? "Connect selected" : "Connect";
         Pause.IsEnabled = source is { CanConnect: true };
@@ -587,7 +638,7 @@ public partial class OutputsPanel : UserControl
         var chosen = Chosen(current);
         try
         {
-            var chosenSpeakers = speakers.Where(item => item.IsSelected).Select(item => item.Id).ToArray();
+            var chosenSpeakers = TickedHere().Select(item => item.Id).ToArray();
             await ReleaseFromOthersAsync(current, chosenSpeakers, chosen.Local);
             var results = await current.ConnectAsync(chosenSpeakers, chosen.Local);
             var failed = results.Where(result => !result.Ok).ToList();
@@ -730,7 +781,7 @@ public partial class OutputsPanel : UserControl
         await SetVolumeAsync(item, item.Volume / 100, null);
     }
 
-    /// <summary>The Minis Dempen works on: those that answer, without the groups (their members are turned down).</summary>
+    /// <summary>The speakers Dempen works on: those that answer, without the Google groups (their members are turned down).</summary>
     private List<SpeakerItem> DampenableSpeakers() => [.. speakers.Where(item => item is { CanDampen: true, IsReachable: true })];
 
     private bool AllDampened(IEnumerable<SpeakerItem> items) => dampener?.AllDampened([.. items.Select(item => item.Id)]) == true;

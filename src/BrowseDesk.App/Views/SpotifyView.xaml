@@ -40,7 +40,7 @@
             <Button x:Name="OpenSpotify" Content="Open Spotify" HorizontalAlignment="Center" Padding="16,6" Margin="0,16,0,0" Click="OnOpenSpotify"
                     Background="{DynamicResource App.Accent}" Foreground="White" Visibility="Collapsed" />
             <TextBlock x:Name="Hint" FontSize="12" Foreground="{DynamicResource App.TextMuted}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,18,0,0"
-                       Text="Choose where Spotify plays under Outputs on the right: Google speakers, this PC or a Bluetooth speaker. Spotify always plays on this PC or a device of it too; Windows can't take the sound of a muted app." />
+                       Text="Choose where Spotify plays under Outputs on the right: Google or Sonos speakers, this PC or a Bluetooth speaker. Spotify always plays on this PC or a device of it too; Windows can't take the sound of a muted app." />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

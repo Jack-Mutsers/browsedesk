@@ -2,9 +2,6 @@ using System.Text.Json.Nodes;
 
 namespace BrowseDesk.Audio.Cast;
 
-/// <summary>What a speaker is doing: its volume, the app on it and what that app plays (title and artist, when the app says).</summary>
-public sealed record SpeakerStatus(double Volume, bool Muted, string? AppId, string? AppName, string? MediaState, string? MediaTitle, string? MediaArtist, string? MediaUrl);
-
 /// <summary>
 /// Talks the Cast v2 protocol with one speaker over one connection: volume, mute, and playing a URL through Google's
 /// Default Media Receiver. Playback keeps going on the speaker after the connection closes.

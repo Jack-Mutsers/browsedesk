@@ -339,8 +339,24 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         await Task.Delay(500);
         var quick = shows && fake.Volumes["two"] == 0.3 && own["two"].IsChecked == false && settings.VolumesBeforeDampening.Count == 0;
 
+        // Both systems are here: each has its own entry. Where only Sonos answers, only Sonos is offered and shown.
+        string[] Types() => [.. panel.OutputType.Items.Cast<OutputTypeItem>().Select(type => type.Key)];
+        string[] Rows() => [.. panel.Speakers.Items.Cast<SpeakerItem>().Select(item => item.Id).Order()];
+        var both = Types().SequenceEqual([OutputTypes.Google, OutputTypes.Sonos, OutputTypes.ThisPc]) && Rows().SequenceEqual(["group", "one", "two"]);
+        panel.ShowOutputType(OutputTypes.Sonos);
+        both = both && Rows().SequenceEqual(["sonos"]);
+        panel.ShowOutputType(OutputTypes.Google);
+        fake.Away.UnionWith(["group", "one", "two"]);
+        await Task.Delay(5000);
+        var sonosOnly = Types().SequenceEqual([OutputTypes.Sonos, OutputTypes.ThisPc]) && Rows().SequenceEqual(["sonos"]) && settings.OutputsView == OutputTypes.Google;
+        SaveImage((FrameworkElement)window.Content, window, "sonos-only.png");
+        fake.Away.Clear();
+        await Task.Delay(5000);
+        var googleBack = panel.ShownType == OutputTypes.Google;
+        result["speakerSystems"] = $"both {both}, sonosOnly {sonosOnly}, googleBack {googleBack}";
+
         result["dempen"] = $"startsOff {startsOff}, oneOnly {oneOnly}, all {all}, back {back}, quickVolume {quick}, set on {string.Join(' ', fake.VolumeSetOn)}";
-        return startsOff && oneOnly && all && back && quick && !fake.VolumeSetOn.Contains("group");
+        return both && sonosOnly && googleBack && startsOff && oneOnly && all && back && quick && !fake.VolumeSetOn.Contains("group");
     }
 
     private async Task<bool> CheckRadioAppAsync(Dictionary<string, object?> result)
@@ -353,11 +369,11 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         result["radioOutputChoices"] = window.Outputs.LocalChoices.Items.Cast<LocalChoice>().Select(choice => choice.Id).ToArray();
 
         // The Outputs panel shows one type of output at a time, picked in its dropdown.
-        var googleFirst = window.Outputs.GoogleSection.IsVisible && !window.Outputs.LocalSection.IsVisible && window.Outputs.Scan.IsVisible && window.Outputs.NetworkButtons.IsVisible;
-        window.Outputs.ShowOutputType(OutputTypeItem.ThisPc);
+        var googleFirst = window.Outputs.SpeakerSection.IsVisible && !window.Outputs.LocalSection.IsVisible && window.Outputs.Scan.IsVisible && window.Outputs.NetworkButtons.IsVisible;
+        window.Outputs.ShowOutputType(OutputTypes.ThisPc);
         await Task.Delay(300);
-        result["outputTypeSwitches"] = googleFirst && window.Outputs.LocalSection.IsVisible && !window.Outputs.GoogleSection.IsVisible
-            && !window.Outputs.Scan.IsVisible && !window.Outputs.NetworkButtons.IsVisible && ((OutputTypeItem)window.Outputs.OutputType.SelectedItem).Key == OutputTypeItem.ThisPc;
+        result["outputTypeSwitches"] = googleFirst && window.Outputs.LocalSection.IsVisible && !window.Outputs.SpeakerSection.IsVisible
+            && !window.Outputs.Scan.IsVisible && !window.Outputs.NetworkButtons.IsVisible && ((OutputTypeItem)window.Outputs.OutputType.SelectedItem).Key == OutputTypes.ThisPc;
 
         await window.RadioView.PlayAsync(new RadioStation("Smoke FM", station.Url, "NL", "test", "MP3", 128));
         for (var i = 0; i < 100 && !(window.Radio.IsPlaying && window.Radio.Song is not null); i++)
@@ -420,7 +436,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         window.SelectApp(AudioApps.Web);
         window.Radio.Stop();
 
-        window.Outputs.ShowOutputType(OutputTypeItem.Google);
+        window.Outputs.ShowOutputType(OutputTypes.Google);
 
         // Every tab has its own outputs: the panel shows the selected tab's, and a new tab starts with the last used.
         var first = window.Current!;
@@ -430,7 +446,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         var lastLocal = window.Settings.OutputsFor(AudioApps.Web).Local;
         var startsWithLastUsed = second.Outputs.Local == (lastLocal == LocalTarget.Silent ? LocalTarget.ThisPc : lastLocal);
         second.Outputs.Local = LocalTarget.ThisPc;
-        window.Outputs.ShowOutputType(OutputTypeItem.ThisPc);
+        window.Outputs.ShowOutputType(OutputTypes.ThisPc);
         string? Checked() => window.Outputs.LocalChoices.Items.Cast<LocalChoice>().FirstOrDefault(choice => choice.IsChecked)?.Id;
         window.Tabs.SelectedItem = first;
         await Task.Delay(300);
@@ -454,7 +470,7 @@ public sealed class SmokeRun(MainWindow window, string folder, AppPaths paths)
         result["silentHereMutesTab"] = silentMutes && thisPcUnmutes;
         tabOutputs = tabOutputs && silentMutes && thisPcUnmutes;
         await window.CloseTabAsync(second);
-        window.Outputs.ShowOutputType(OutputTypeItem.Google);
+        window.Outputs.ShowOutputType(OutputTypes.Google);
 
         return tabOutputs && (bool)result["radioAppDirectToSpeakers"]! && (bool)result["radioAppShown"]! && (bool)result["webShownAgain"]! && (bool)result["outputTypeSwitches"]!
             && ((string[])result["radioOutputChoices"]!).SequenceEqual([LocalTarget.Silent, LocalTarget.ThisPc])

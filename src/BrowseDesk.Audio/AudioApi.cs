@@ -1,12 +1,11 @@
 using System.Net;
-using BrowseDesk.Audio.Cast;
 
 namespace BrowseDesk.Audio;
 
 /// <summary>
 /// The audio engine's HTTP API. The control API listens on 127.0.0.1 only and requires a header with this run's key (a web
 /// page doesn't know it, and can't send it cross-origin without a CORS preflight, which is never allowed). The stream port serves only the
-/// MP3 streams, at URLs with a random token, so speakers on the LAN can play them.
+/// streams, at URLs with a random token, so speakers on the LAN can play them.
 /// </summary>
 public static class AudioApi
 {
@@ -57,7 +56,7 @@ public static class AudioApi
             {
                 await next();
             }
-            catch (CastException exception)
+            catch (SpeakerException exception)
             {
                 context.Response.StatusCode = StatusCodes.Status502BadGateway;
                 await context.Response.WriteAsJsonAsync(new { message = exception.Message });
@@ -258,7 +257,7 @@ public static class AudioApi
 
         app.MapSpeakers(options);
 
-        app.MapGet("/listen/{token}.mp3", async (string token, HttpContext context, StreamHub hub) =>
+        app.MapMethods("/listen/{token}.mp3", [HttpMethods.Get, HttpMethods.Head], async (string token, HttpContext context, StreamHub hub) =>
         {
             var stream = hub.FindByToken(token);
             if (stream is null)
@@ -270,6 +269,11 @@ public static class AudioApi
 
             context.Response.ContentType = "audio/mpeg";
             context.Response.Headers.CacheControl = "no-cache, no-store";
+            if (HttpMethods.IsHead(context.Request.Method))
+            {
+                return;
+            }
+
             var (reader, leave) = stream.Listen();
 
             try
@@ -280,6 +284,41 @@ public static class AudioApi
                 {
                     await context.Response.Body.WriteAsync(chunk, context.RequestAborted);
                     await context.Response.Body.FlushAsync(context.RequestAborted);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                leave();
+            }
+        });
+
+        app.MapMethods("/listen/{token}.wav", [HttpMethods.Get, HttpMethods.Head], async (string token, HttpContext context, StreamHub hub, SpeakerPlayback playback) =>
+        {
+            var stream = hub.FindByToken(token);
+            if (stream is not { HasWav: true, Ingest: { } sound })
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+
+                return;
+            }
+
+            context.Response.ContentType = WavStream.ContentType;
+            context.Response.Headers.CacheControl = "no-cache, no-store";
+            if (HttpMethods.IsHead(context.Request.Method))
+            {
+                return;
+            }
+
+            var (reader, leave) = stream.ListenToPcm();
+
+            try
+            {
+                if (await WavStream.SendAsync(context, reader, sound.Format, options.WavLength))
+                {
+                    _ = playback.PlayAgainAsync(stream);
                 }
             }
             catch (OperationCanceledException)

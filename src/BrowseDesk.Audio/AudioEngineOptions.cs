@@ -10,7 +10,7 @@ public sealed record AudioEngineOptions
     /// <summary>The control API, on 127.0.0.1 only.</summary>
     public int ControlPort { get; init; }
 
-    /// <summary>The MP3 streams the speakers fetch.</summary>
+    /// <summary>The streams the speakers fetch.</summary>
     public int StreamPort { get; init; }
 
     /// <summary>Every control request carries this value; only this BrowseDesk knows it.</summary>
@@ -24,6 +24,9 @@ public sealed record AudioEngineOptions
 
     /// <summary>File with the stations speakers play by themselves (see <see cref="DirectStreamStore"/>); null: not kept.</summary>
     public string? DirectStreamsPath { get; init; }
+
+    /// <summary>After this many bytes of sound a WAV stream (<see cref="WavStream"/>) ends and is started again.</summary>
+    public uint WavLength { get; init; } = WavStream.LongestLength;
 
     public string StreamBaseUrl() => $"http://{LanAddress ?? DetectLanAddress()}:{StreamPort}";
 

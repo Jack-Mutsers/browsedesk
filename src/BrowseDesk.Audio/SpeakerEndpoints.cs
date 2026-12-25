@@ -1,5 +1,3 @@
-using BrowseDesk.Audio.Cast;
-
 namespace BrowseDesk.Audio;
 
 /// <summary>
@@ -59,6 +57,7 @@ public static class SpeakerEndpoints
         speaker.Id,
         speaker.Name,
         speaker.Model,
+        speaker.Brand,
         speaker.Host,
         speaker.Port,
         streamId = hub.Streams.FirstOrDefault(stream => stream.Speakers.ContainsKey(speaker.Id))?.Id,

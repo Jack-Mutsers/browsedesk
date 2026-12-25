@@ -177,7 +177,7 @@ public class SpeakerServiceTests : IDisposable
     {
         var service = new SpeakerService(new FakeCastDevice(), store, (_, _) => Task.FromResult<IReadOnlyList<Speaker>>([]));
 
-        var error = await Assert.ThrowsAsync<CastException>(() => service.StatusAsync("nope", CancellationToken.None));
+        var error = await Assert.ThrowsAsync<SpeakerException>(() => service.StatusAsync("nope", CancellationToken.None));
         Assert.Equal("That speaker is unknown. Scan for speakers first.", error.Message);
     }
 }

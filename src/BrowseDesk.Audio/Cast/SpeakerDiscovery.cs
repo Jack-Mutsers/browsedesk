@@ -1,18 +1,9 @@
 using System.Buffers.Binary;
 using System.Net;
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 
 namespace BrowseDesk.Audio.Cast;
-
-/// <summary>A Cast speaker or speaker group on the local network.</summary>
-public sealed record Speaker(string Id, string Name, string Model, string Host, int Port)
-{
-    /// <summary>A group made in the Google Home app: it plays on its members, in sync.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsGroup => Model == "Google Cast Group";
-}
 
 /// <summary>
 /// Finds Cast speakers with an mDNS query for _googlecast._tcp.local, sent from a random port on every IPv4
@@ -25,7 +16,7 @@ public static class SpeakerDiscovery
     public static async Task<IReadOnlyList<Speaker>> DiscoverAsync(TimeSpan duration, CancellationToken cancellationToken)
     {
         var clients = new List<UdpClient>();
-        foreach (var address in InterfaceAddresses())
+        foreach (var address in LocalNetwork.Addresses())
         {
             try
             {
@@ -166,13 +157,6 @@ public static class SpeakerDiscovery
                 addresses.GetValueOrDefault(instance.Value.Target ?? string.Empty) ?? sender,
                 instance.Value.Port ?? 8009))];
     }
-
-    private static IEnumerable<IPAddress> InterfaceAddresses() => NetworkInterface.GetAllNetworkInterfaces()
-        .Where(nic => nic.OperationalStatus == OperationalStatus.Up && nic.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-        .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
-        .Select(unicast => unicast.Address)
-        .Where(address => address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(address) && !address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
-        .Distinct();
 
     private static string ReadName(byte[] packet, ref int offset)
     {
